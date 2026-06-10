@@ -1,0 +1,66 @@
+{
+  "courtId": "main",
+  "scale": 2,
+  "logic": {
+    "width": 1280,
+    "height": 720
+  },
+  "playerZ": 6,
+  "projection": {
+    "farY": 250,
+    "nearY": 660,
+    "farHalf": 230,
+    "nearHalf": 430,
+    "centerX": 640
+  },
+  "layers": [
+    {
+      "name": "backdrop",
+      "asset": "courts/main/backdrop.png",
+      "z": 0,
+      "enabled": true
+    },
+    {
+      "name": "stands",
+      "asset": "courts/main/stands.png",
+      "z": 1,
+      "enabled": true
+    },
+    {
+      "name": "crowd",
+      "asset": "courts/main/crowd.png",
+      "z": 2,
+      "enabled": true
+    },
+    {
+      "name": "banners",
+      "asset": "courts/main/banners.png",
+      "z": 3,
+      "enabled": true
+    },
+    {
+      "name": "floor",
+      "asset": "courts/main/floor.png",
+      "z": 4,
+      "enabled": true
+    },
+    {
+      "name": "court_lines",
+      "asset": "courts/main/court_lines.png",
+      "z": 5,
+      "enabled": true
+    },
+    {
+      "name": "net",
+      "asset": "courts/main/net.png",
+      "z": 7,
+      "enabled": true
+    },
+    {
+      "name": "scoreboard",
+      "asset": "courts/main/scoreboard.png",
+      "z": 8,
+      "enabled": true
+    }
+  ]
+}

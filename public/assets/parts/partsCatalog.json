@@ -1,0 +1,273 @@
+{
+  "frame": {
+    "width": 64,
+    "height": 80
+  },
+  "parts": [
+    {
+      "id": "base_default",
+      "category": "base",
+      "label": "預設身形",
+      "asset": "parts/base_default.png",
+      "directions": {
+        "up": "parts/base_default_up.png",
+        "side": "parts/base_default_side.png"
+      },
+      "colorRoles": [
+        "primary"
+      ],
+      "defaultPalette": {
+        "primary": "#f0c9a0"
+      }
+    },
+    {
+      "id": "base_athletic",
+      "category": "base",
+      "label": "精瘦身形",
+      "asset": "parts/base_athletic.png",
+      "directions": {
+        "up": "parts/base_athletic_up.png",
+        "side": "parts/base_athletic_side.png"
+      },
+      "colorRoles": [
+        "primary"
+      ],
+      "defaultPalette": {
+        "primary": "#c8a078"
+      }
+    },
+    {
+      "id": "face_default",
+      "category": "face",
+      "label": "普通臉",
+      "asset": "parts/face_default.png",
+      "directions": {
+        "up": "parts/face_default_up.png",
+        "side": "parts/face_default_side.png"
+      },
+      "colorRoles": []
+    },
+    {
+      "id": "face_smile",
+      "category": "face",
+      "label": "微笑",
+      "asset": "parts/face_smile.png",
+      "directions": {
+        "up": "parts/face_smile_up.png",
+        "side": "parts/face_smile_side.png"
+      },
+      "colorRoles": []
+    },
+    {
+      "id": "face_wink",
+      "category": "face",
+      "label": "眨眼",
+      "asset": "parts/face_wink.png",
+      "directions": {
+        "up": "parts/face_wink_up.png",
+        "side": "parts/face_wink_side.png"
+      },
+      "colorRoles": []
+    },
+    {
+      "id": "pants_none",
+      "category": "pants",
+      "label": "無",
+      "asset": "parts/pants_none.png",
+      "colorRoles": [
+        "primary"
+      ],
+      "defaultPalette": {
+        "primary": "#555a63"
+      }
+    },
+    {
+      "id": "pants_grey",
+      "category": "pants",
+      "label": "短褲",
+      "asset": "parts/pants_grey.png",
+      "colorRoles": [
+        "primary"
+      ],
+      "defaultPalette": {
+        "primary": "#555a63"
+      },
+      "directions": {
+        "up": "parts/pants_grey_up.png",
+        "side": "parts/pants_grey_side.png"
+      }
+    },
+    {
+      "id": "shirt_blue",
+      "category": "clothes",
+      "label": "藍上衣",
+      "asset": "parts/shirt_blue.png",
+      "colorRoles": [
+        "primary"
+      ],
+      "defaultPalette": {
+        "primary": "#2b4fb0"
+      },
+      "directions": {
+        "up": "parts/shirt_blue_up.png",
+        "side": "parts/shirt_blue_side.png"
+      }
+    },
+    {
+      "id": "shirt_red",
+      "category": "clothes",
+      "label": "紅上衣",
+      "asset": "parts/shirt_red.png",
+      "colorRoles": [
+        "primary"
+      ],
+      "defaultPalette": {
+        "primary": "#c23b3b"
+      },
+      "directions": {
+        "up": "parts/shirt_red_up.png",
+        "side": "parts/shirt_red_side.png"
+      }
+    },
+    {
+      "id": "shirt_green",
+      "category": "clothes",
+      "label": "綠上衣",
+      "asset": "parts/shirt_green.png",
+      "colorRoles": [
+        "primary"
+      ],
+      "defaultPalette": {
+        "primary": "#2f9e54"
+      },
+      "directions": {
+        "up": "parts/shirt_green_up.png",
+        "side": "parts/shirt_green_side.png"
+      }
+    },
+    {
+      "id": "hair_ponytail",
+      "category": "hair",
+      "label": "馬尾",
+      "asset": "parts/hair_ponytail.png",
+      "colorRoles": [
+        "primary"
+      ],
+      "defaultPalette": {
+        "primary": "#5a3a1e"
+      },
+      "directions": {
+        "up": "parts/hair_ponytail_up.png",
+        "side": "parts/hair_ponytail_side.png"
+      }
+    },
+    {
+      "id": "hair_short",
+      "category": "hair",
+      "label": "短髮",
+      "asset": "parts/hair_short.png",
+      "colorRoles": [
+        "primary"
+      ],
+      "defaultPalette": {
+        "primary": "#2a2a2a"
+      },
+      "directions": {
+        "up": "parts/hair_short_up.png",
+        "side": "parts/hair_short_side.png"
+      }
+    },
+    {
+      "id": "hair_bun",
+      "category": "hair",
+      "label": "包頭",
+      "asset": "parts/hair_bun.png",
+      "colorRoles": [
+        "primary"
+      ],
+      "defaultPalette": {
+        "primary": "#7a5230"
+      },
+      "directions": {
+        "up": "parts/hair_bun_up.png",
+        "side": "parts/hair_bun_side.png"
+      }
+    },
+    {
+      "id": "acc_none",
+      "category": "accessory",
+      "label": "無",
+      "asset": "parts/acc_none.png",
+      "colorRoles": [
+        "primary"
+      ],
+      "defaultPalette": {
+        "primary": "#ffffff"
+      }
+    },
+    {
+      "id": "acc_headband",
+      "category": "accessory",
+      "label": "髮帶",
+      "asset": "parts/acc_headband.png",
+      "colorRoles": [
+        "primary"
+      ],
+      "defaultPalette": {
+        "primary": "#e8503a"
+      },
+      "directions": {
+        "up": "parts/acc_headband_up.png",
+        "side": "parts/acc_headband_side.png"
+      }
+    },
+    {
+      "id": "acc_visor",
+      "category": "accessory",
+      "label": "遮陽帽",
+      "asset": "parts/acc_visor.png",
+      "colorRoles": [
+        "primary"
+      ],
+      "defaultPalette": {
+        "primary": "#3aa0e8"
+      },
+      "directions": {
+        "up": "parts/acc_visor_up.png",
+        "side": "parts/acc_visor_side.png"
+      }
+    },
+    {
+      "id": "racket_basic",
+      "category": "racket",
+      "label": "基本球拍",
+      "asset": "parts/racket_basic.png",
+      "colorRoles": [
+        "primary"
+      ],
+      "defaultPalette": {
+        "primary": "#d8d8d8"
+      },
+      "directions": {
+        "up": "parts/racket_basic_up.png",
+        "side": "parts/racket_basic_side.png"
+      }
+    },
+    {
+      "id": "racket_pro",
+      "category": "racket",
+      "label": "專業球拍",
+      "asset": "parts/racket_pro.png",
+      "colorRoles": [
+        "primary"
+      ],
+      "defaultPalette": {
+        "primary": "#e8c84a"
+      },
+      "directions": {
+        "up": "parts/racket_pro_up.png",
+        "side": "parts/racket_pro_side.png"
+      }
+    }
+  ]
+}
