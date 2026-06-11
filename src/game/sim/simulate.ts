@@ -34,6 +34,7 @@ import {
   DIVE_RECOVERY_FRAMES,
   DIVE_STAMINA_COST,
   DIVE_MIN_STAMINA,
+  racketCenter,
   resetForServe,
 } from '@/data/gameState';
 import type { InputFrame } from '@/game/input/InputSource';
@@ -285,8 +286,12 @@ function resolveSwing(
     : strokeId;
   if (!shuttle.inPlay) return { player: pl, shuttle, hitstop: 0 };
 
-  const dx = shuttle.pos.x - pl.pos.x;
-  const dy = shuttle.pos.y - pl.pos.y;
+  // Hit volume is centred on the RACKET HEAD (held out toward the net), not the body —
+  // a ball in front is caught at arm's length, one behind your back is out of reach. A
+  // dive is a flat lunge of the whole body, so it reaches from the body centre instead.
+  const hitFrom = diving ? pl.pos : racketCenter(pl.pos, side);
+  const dx = shuttle.pos.x - hitFrom.x;
+  const dy = shuttle.pos.y - hitFrom.y;
   const dist = Math.sqrt(dx * dx + dy * dy);
   // Diving extends both the floor reach and the height ceiling — that's the point.
   const reach = diving ? SWING_REACH + DIVE_REACH_BONUS : SWING_REACH;

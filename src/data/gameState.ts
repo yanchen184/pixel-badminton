@@ -121,6 +121,26 @@ export const SWING_COOLDOWN_FRAMES = 14;
 export const SWING_REACH = 95; // floor distance to shuttle that counts as a hit
 export const SWING_REACH_Z = 150; // max shuttle height still reachable
 /**
+ * The racket isn't at the body — it's held out toward the net. The hit volume is a
+ * circle centred on the RACKET HEAD, not the player's feet: it sits this far in front
+ * (toward the net, along the depth axis) of the player. So a ball in front is caught
+ * at arm's length and a ball behind your back is harder — the collision follows the
+ * racket you can see, instead of a symmetric bubble around the body. Renderer draws
+ * the reach ring at this same offset so what you see is what you can hit.
+ */
+export const RACKET_REACH_OFFSET = 48; // px the racket head leads the body toward the net
+
+/**
+ * Centre of the swing hit-volume: the racket head, offset from the player toward the
+ * net along the depth axis. Near side (0) owns y > NET_Y so its net is at smaller y;
+ * far side (1) the opposite. Shared by the sim (hit test) and the renderer (reach ring)
+ * so they never drift apart.
+ */
+export function racketCenter(pos: Vec2, side: Side, offset = RACKET_REACH_OFFSET): Vec2 {
+  const toward = side === 0 ? -1 : 1; // sign that moves y toward the net
+  return { x: pos.x, y: pos.y + toward * offset };
+}
+/**
  * Magnetic assist: within this slop the player auto-aligns a fraction toward the
  * shuttle's floor point each tick, so "run to the area" is enough — you don't need
  * pixel-perfect positioning, but you DO have to be near (reach shrank to 95 to keep
@@ -151,7 +171,7 @@ export const SHUTTLE_DRAG = 0.988;
  * 1.0 = original snappy pace. >1 = slower, more readable. Tuned up from the first
  * playtest: the original pace was unplayably fast for a human (research/real-feel).
  */
-export const SHUTTLE_PACE = 1.5;
+export const SHUTTLE_PACE = 1.9;
 
 // ---- Hit-stop tiers (research #2) ----
 export const HITSTOP_PERFECT = 6; // freeze frames on a perfect connect

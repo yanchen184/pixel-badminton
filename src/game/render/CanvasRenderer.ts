@@ -4,9 +4,12 @@ import {
   NET_HEIGHT,
   SWING_REACH,
   SWING_REACH_Z,
+  SWING_COOLDOWN_FRAMES,
+  racketCenter,
   type GameState,
   type PlayerState,
   type SwingQuality,
+  type Side,
   type Vec2,
 } from '@/data/gameState';
 import { makeProjector, DEFAULT_PROJECTION, type Projector } from '@/game/court/projection';
@@ -389,18 +392,84 @@ export class CanvasRenderer {
     ctx.arc(cx, top, bodyW * 0.55, 0, Math.PI * 2);
     ctx.fill();
 
+    // Racket: a stick + oval head held in the racket hand. It WHIPS through an arc
+    // while a swing resolves (swingCooldown counts 14→0), then rests at a ready angle.
+    // This is the missing swing feedback — you SEE the racket meet the shuttle.
+    if (!diving && !grounded) {
+      this.drawRacket(ctx, cx, top, bodyW, scale, pl);
+    }
+
+    ctx.restore();
+  }
+
+  /**
+   * Draw the player's racket: a handle from the hand to an oval string-bed. The swing
+   * arc is driven by swingCooldown (SWING_COOLDOWN_FRAMES→0): 1 = just hit (racket
+   * forward, low), 0 = fully recovered (racket up, ready). Facing flips it L/R so the
+   * near player (faces left) and far player (faces right) both swing toward the net.
+   */
+  private drawRacket(
+    ctx: CanvasRenderingContext2D,
+    cx: number,
+    top: number,
+    bodyW: number,
+    scale: number,
+    pl: PlayerState,
+  ): void {
+    const faceSign = pl.facing === 'left' ? -1 : 1; // which way the racket points
+    // Swing progress: 1 right after contact → 0 at rest. While >0 the racket whips
+    // down-and-forward; at rest it sits raised at a ready angle.
+    const swing = pl.swingCooldown / SWING_COOLDOWN_FRAMES;
+    // Angle measured from straight-up (−90°). Rest = raised (~ −55°); a fresh swing
+    // throws the head forward & down to about +35°, then eases back as swing→0.
+    const restAngle = -0.95; // radians from vertical, raised & ready
+    const swingAngle = 0.6; // forward/down at peak swing
+    const angle = restAngle + (swingAngle - restAngle) * swing;
+    const handX = cx + faceSign * bodyW * 0.45;
+    const handY = top + bodyW * 0.7; // hand a bit below the head
+    const len = bodyW * 1.7;
+    const dx = Math.sin(angle) * faceSign;
+    const dy = -Math.cos(angle);
+    const tipX = handX + dx * len;
+    const tipY = handY + dy * len;
+
+    // Handle.
+    ctx.strokeStyle = '#caa46a';
+    ctx.lineWidth = 3 * scale;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(handX, handY);
+    ctx.lineTo(tipX, tipY);
+    ctx.stroke();
+
+    // String-bed: an oval at the tip, oriented along the handle.
+    const headR = bodyW * 0.5;
+    ctx.save();
+    ctx.translate(tipX, tipY);
+    ctx.rotate(angle * faceSign);
+    ctx.strokeStyle = '#e8e8e8';
+    ctx.lineWidth = 2.2 * scale;
+    ctx.beginPath();
+    ctx.ellipse(0, -headR * 0.5, headR * 0.62, headR, 0, 0, Math.PI * 2);
+    ctx.stroke();
     ctx.restore();
   }
 
   private drawReach(pl: PlayerState, scale: number): void {
     const ctx = this.ctx;
-    const reach = pl.diveFrames > 0 ? SWING_REACH + 90 : SWING_REACH;
+    const diving = pl.diveFrames > 0;
+    const reach = diving ? SWING_REACH + 90 : SWING_REACH;
+    // The hit volume is centred on the RACKET HEAD (held out toward the net), so the
+    // ring is too — what you see is what you can hit. A dive lunges from the body, so
+    // its extended ring stays body-centred. Side derived from facing (left = near/0).
+    const side: Side = pl.facing === 'left' ? 0 : 1;
+    const c = diving ? pl.pos : racketCenter(pl.pos, side);
     // Sample the reach circle in logic space and project each sample → a smooth ring.
     const pts: Vec2[] = [];
     const N = 28;
     for (let i = 0; i <= N; i++) {
       const a = (i / N) * Math.PI * 2;
-      pts.push(this.pt(pl.pos.x + Math.cos(a) * reach, pl.pos.y + Math.sin(a) * reach, 0));
+      pts.push(this.pt(c.x + Math.cos(a) * reach, c.y + Math.sin(a) * reach, 0));
     }
     ctx.fillStyle = COL.reach;
     ctx.beginPath();
