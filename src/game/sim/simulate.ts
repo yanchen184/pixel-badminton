@@ -23,6 +23,7 @@ import {
   TIMING_WINDOW,
   STRIKE_Z,
   SHUTTLE_DRAG,
+  SHUTTLE_PACE,
   HITSTOP_PERFECT,
   HITSTOP_GOOD,
   HITSTOP_WEAK,
@@ -455,19 +456,27 @@ function solveArc(
   const dx = target.x - pos.x;
   const dy = target.y - pos.y;
 
-  // Vertical: rise from z0 to apex, then fall to 0. Apex is at least a touch above
-  // the launch height so there is always an upward phase.
+  // We solve the whole arc against ONE flight time `tof`, so the horizontal landing
+  // and the vertical drop-to-floor stay consistent (change tof and BOTH adapt — no
+  // landing-short bug). SHUTTLE_PACE stretches that flight time uniformly: the same
+  // shot now takes PACE× longer, so it's calmer and more readable without distorting
+  // where it lands or each stroke's relative speed. `power` (swing timing) shortens
+  // the flight — a perfect-timed shot flies flatter and faster.
   const apex = Math.max(stroke.apex, z0 + 12);
-  const vz = Math.sqrt(2 * GRAVITY * (apex - z0)); // up-speed to reach apex
-  // Time of flight = rise time (vz/g) + fall time from apex to floor (sqrt(2*apex/g)).
-  const tRise = vz / GRAVITY;
+  const baseVz = Math.sqrt(2 * GRAVITY * (apex - z0));
+  const tRise = baseVz / GRAVITY;
   const tFall = Math.sqrt((2 * apex) / GRAVITY);
-  const tof = clamp(tRise + tFall, stroke.tof[0], stroke.tof[1]);
+  const tofRaw = clamp(tRise + tFall, stroke.tof[0], stroke.tof[1]);
+  const tof = (tofRaw * SHUTTLE_PACE) / power;
 
-  // A higher-power swing covers the same ground in less time → faster horizontal
-  // pace. Divide the displacement by an effective flight shortened by `power`.
-  const paced = tof / power;
-  return { vx: dx / paced, vy: dy / paced, vz };
+  // Given the (paced) flight time, derive the up-velocity that returns the shuttle to
+  // the floor exactly when it reaches `target` horizontally: solve z(tof)=0 for vz,
+  // i.e. 0 = z0 + vz·tof − 0.5·g·tof² → vz = (0.5·g·tof² − z0) / tof. This keeps the
+  // arc self-consistent under any pace (it always lands on the floor at the target),
+  // so apex floats up a little when the flight is stretched — exactly the readable,
+  // floatier badminton arc we want.
+  const vz = (0.5 * GRAVITY * tof * tof - z0) / tof;
+  return { vx: dx / tof, vy: dy / tof, vz };
 }
 
 /** Block the shuttle if it crosses the net plane below net height. */

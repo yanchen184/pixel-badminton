@@ -152,6 +152,15 @@ export const STRIKE_Z = 55; // the comfortable contact height we time against
 // arc completely lacks. Applied to vx/vy every tick the shuttle is airborne.
 export const SHUTTLE_DRAG = 0.988;
 
+/**
+ * Global pace dial. solveArc divides horizontal launch speed by an effective flight
+ * time; multiplying that time by this slows EVERY shot uniformly without touching
+ * each stroke's relative feel (a smash is still faster than a clear, just calmer).
+ * 1.0 = original snappy pace. >1 = slower, more readable. Tuned up from the first
+ * playtest: the original pace was unplayably fast for a human (research/real-feel).
+ */
+export const SHUTTLE_PACE = 1.5;
+
 // ---- Hit-stop tiers (research #2) ----
 export const HITSTOP_PERFECT = 6; // freeze frames on a perfect connect
 export const HITSTOP_GOOD = 3;
