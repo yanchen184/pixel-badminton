@@ -18,25 +18,28 @@ export type InputFrame = {
    * Holding the key does nothing after the first tick — you must time each swing.
    */
   swing: boolean;
-  /** Which stroke to play if `swing` connects this tick. Defaults to clear. */
+  /**
+   * Which stroke to play if `swing` connects this tick. Now ALWAYS explicit: the human
+   * picks it with a dedicated key (J=smash, K=drop, L=drive, Space=clear) and the AI
+   * names it from tactics. The sim still applies each stroke's fault gate, so e.g. a
+   * smash on a low ball auto-downgrades to a clear rather than whiffing.
+   */
   stroke: StrokeId;
   /**
-   * When true, IGNORE `stroke` and let the sim PICK the shot from the contact context
-   * instead — depth (the move direction held at contact) × ball height: a high ball
-   * pushed deep becomes a smash, a low ball nudged toward the net becomes a drop, the
-   * rest a safe clear. This is how the human controller works: two hands, two axes,
-   * no third-finger stroke menu (mobile-friendly). The AI leaves this false and names
-   * its stroke explicitly in `stroke`.
+   * Placement source for left/right. When true, the sim DERIVES aimX from swing timing
+   * (early = left, late = right, dead-on = center) and ignores the `aimX` field — this
+   * is how the human plays: pick the stroke with a key, place it with your timing. When
+   * false, the controller's explicit `aimX` is used (the AI's tactical placement).
    */
-  autoStroke: boolean;
+  timingAim: boolean;
   /**
    * Desired return placement in the opponent's half.
    *   aimX: continuous left↔right, −1 (full left) … 0 (center) … +1 (full right).
-   *     For the human this is DERIVED FROM SWING TIMING (early = left, late = right);
-   *     for the AI it stays 0 (the stroke auto-places away from the opponent).
-   *   aimY: continuous depth, −1 (net) … 0 (mid) … +1 (deep baseline). For the human
-   *     this is the move direction held at contact (toward net = shallow, toward
-   *     baseline = deep). {0,0} = safe deep center (new-player fallback).
+   *     Used only when `timingAim` is false (the AI). For the human it's derived from
+   *     swing timing instead and this field is ignored.
+   *   aimY: continuous depth, −1 (net) … 0 (mid) … +1 (deep baseline). The AI may set
+   *     it for tactical depth; the human's depth now comes from the chosen stroke, so
+   *     LocalInput leaves it 0.
    */
   aimX: number;
   aimY: number;
@@ -49,7 +52,7 @@ export type InputFrame = {
   dive: boolean;
 };
 
-export const NO_INPUT: InputFrame = { moveX: 0, moveY: 0, swing: false, stroke: DEFAULT_STROKE, autoStroke: false, aimX: 0, aimY: 0, dive: false };
+export const NO_INPUT: InputFrame = { moveX: 0, moveY: 0, swing: false, stroke: DEFAULT_STROKE, timingAim: false, aimX: 0, aimY: 0, dive: false };
 
 export interface InputSource {
   /** Which side this source controls. */

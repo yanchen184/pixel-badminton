@@ -1,11 +1,13 @@
 import { useRef, useState, useCallback } from 'react';
 import { setTouchMove, setTouchSwing, setTouchDive, resetTouchIntent } from '@/game/input/touchControls';
+import type { StrokeId } from '@/data/strokes';
 
 /**
  * On-screen Kairo-style controls overlaid on the match: a solid analog joystick
- * (bottom-left) and a swing button wrapped in a rainbow skill ring (bottom-right).
- * Pointer events drive the shared touchControls singleton, which LocalInput
- * merges with the keyboard — so mouse/touch and keys both work.
+ * (bottom-left) and a 2×2 cluster of stroke buttons (bottom-right) — one per shot
+ * (殺/吊/抽/高遠), mirroring the J/K/L/Space keys. Pointer events drive the shared
+ * touchControls singleton, which LocalInput merges with the keyboard — so mouse/touch
+ * and keys both work.
  *
  * Pure presentational + pointer wiring; reads no game state.
  */
@@ -14,7 +16,7 @@ export function Controls() {
     <>
       <Joystick />
       <DiveButton />
-      <SwingButton />
+      <StrokePad />
     </>
   );
 }
@@ -93,12 +95,21 @@ function Joystick() {
   );
 }
 
-function SwingButton() {
+/** The four strokes, laid out as a 2×2 pad. Each button fires that shot (swing edge). */
+const STROKE_BTNS: ReadonlyArray<{ id: StrokeId; label: string; sub: string; bg: string }> = [
+  { id: 'smash', label: '殺', sub: 'J', bg: 'radial-gradient(circle at 50% 35%, #ffd3d3 0%, #ff8a8a 55%, #e04d4d 100%)' },
+  { id: 'drop', label: '吊', sub: 'K', bg: 'radial-gradient(circle at 50% 35%, #d8f3e0 0%, #8ce0a8 55%, #4daf6e 100%)' },
+  { id: 'drive', label: '抽', sub: 'L', bg: 'radial-gradient(circle at 50% 35%, #d3e6ff 0%, #8ab6ff 55%, #4d7fe0 100%)' },
+  { id: 'clear', label: '高', sub: '空', bg: 'radial-gradient(circle at 50% 35%, #fff0f4 0%, #f6c7d6 55%, #e08aa6 100%)' },
+];
+
+/** A single stroke button: pressing it sets the swing intent + which stroke to play. */
+function StrokeButton({ id, label, sub, bg }: { id: StrokeId; label: string; sub: string; bg: string }) {
   const [pressed, setPressed] = useState(false);
   const down = (e: React.PointerEvent) => {
     // Set intent FIRST: a flaky setPointerCapture must never swallow the swing.
     setPressed(true);
-    setTouchSwing(true);
+    setTouchSwing(true, id);
     capturePointer(e);
   };
   const up = () => {
@@ -106,19 +117,26 @@ function SwingButton() {
     setTouchSwing(false);
   };
   return (
-    <div style={styles.swingWrap}>
-      {/* rainbow skill ring */}
-      <div style={styles.rainbowRing} />
-      <button
-        style={{ ...styles.swingBtn, transform: pressed ? 'scale(0.9)' : 'scale(1)' }}
-        onPointerDown={down}
-        onPointerUp={up}
-        onPointerCancel={up}
-        onPointerLeave={up}
-        aria-label="揮拍"
-      >
-        🏸
-      </button>
+    <button
+      style={{ ...styles.strokeBtn, background: bg, transform: pressed ? 'scale(0.88)' : 'scale(1)' }}
+      onPointerDown={down}
+      onPointerUp={up}
+      onPointerCancel={up}
+      onPointerLeave={up}
+      aria-label={label}
+    >
+      <span style={styles.strokeLabel}>{label}</span>
+      <span style={styles.strokeSub}>{sub}</span>
+    </button>
+  );
+}
+
+function StrokePad() {
+  return (
+    <div style={styles.strokePad}>
+      {STROKE_BTNS.map((b) => (
+        <StrokeButton key={b.id} {...b} />
+      ))}
     </div>
   );
 }
@@ -183,44 +201,39 @@ const styles: Record<string, React.CSSProperties> = {
     pointerEvents: 'none',
   },
   notch: { position: 'absolute', color: 'rgba(220,228,245,0.55)', fontSize: 12, pointerEvents: 'none' },
-  swingWrap: {
+  strokePad: {
     position: 'absolute',
-    right: 44,
-    bottom: 46,
-    width: 104,
-    height: 104,
+    right: 32,
+    bottom: 36,
+    width: 132,
+    height: 132,
+    display: 'grid',
+    gridTemplateColumns: '1fr 1fr',
+    gridTemplateRows: '1fr 1fr',
+    gap: 8,
     pointerEvents: 'auto',
     touchAction: 'none',
   },
-  rainbowRing: {
-    position: 'absolute',
-    inset: 0,
-    borderRadius: '50%',
-    background:
-      'conic-gradient(#ff4d4d, #ff9a3d, #ffe24d, #4dff77, #4dd6ff, #7a4dff, #ff4dd2, #ff4d4d)',
-    padding: 7,
-    boxShadow: '0 4px 14px rgba(0,0,0,0.45)',
-    WebkitMask: 'radial-gradient(circle, transparent 38px, #000 39px)',
-    mask: 'radial-gradient(circle, transparent 38px, #000 39px)',
-  },
-  swingBtn: {
-    position: 'absolute',
-    left: 14,
-    top: 14,
-    width: 76,
-    height: 76,
+  strokeBtn: {
+    display: 'flex',
+    flexDirection: 'column',
+    alignItems: 'center',
+    justifyContent: 'center',
     borderRadius: '50%',
     border: '3px solid #1c2236',
-    background: 'radial-gradient(circle at 50% 35%, #fff0f4 0%, #f6c7d6 55%, #e08aa6 100%)',
-    fontSize: 34,
+    boxShadow: '0 4px 12px rgba(0,0,0,0.45)',
+    color: '#1c2236',
     cursor: 'pointer',
     transition: 'transform 0.06s',
     touchAction: 'none',
+    lineHeight: 1,
   },
+  strokeLabel: { fontSize: 24, fontWeight: 800 },
+  strokeSub: { fontSize: 10, fontWeight: 700, opacity: 0.7 },
   diveBtn: {
     position: 'absolute',
-    right: 156,
-    bottom: 56,
+    right: 180,
+    bottom: 70,
     width: 62,
     height: 62,
     borderRadius: '50%',

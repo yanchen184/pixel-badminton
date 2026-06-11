@@ -274,15 +274,14 @@ function resolveSwing(
     return { player: pl, shuttle, hitstop: 0 };
   }
 
-  // Auto-stroke (human controller): the shot is NOT picked from a stroke menu. The
-  // player gives DEPTH (input.aimY, from the move dir held at contact) and the sim
-  // reads the ball HEIGHT — the stroke TYPE emerges from that pair (see strokeFromShot):
-  //   high ball + deep   → smash      |  high ball + net → drop
-  //   low/mid + net      → drop       |  everything else → clear
-  // A low ball that can't be smashed simply resolves to a clear, so the swing never
-  // whiffs on a mis-selected stroke. The AI sets autoStroke false and names its stroke.
-  const requestedStroke: StrokeId = input.autoStroke
-    ? strokeFromShot(input.aimY, shuttle.z, distToNet(pl.pos))
+  // Stroke is now ALWAYS explicit — the human taps a key (J/K/L/Space), the AI names
+  // it. For the human (timingAim) we AUTO-DOWNGRADE an impossible stroke to a safe
+  // clear instead of letting it whiff: tap smash on a low ball, or drop from deep
+  // court, and you simply get a clear rather than being punished for a key you can't
+  // legally play. The AI keeps the raw stroke (its pickStroke already gates legality),
+  // so a named-but-illegal AI stroke still carries its misfire risk.
+  const requestedStroke: StrokeId = input.timingAim
+    ? downgradeIfFaulted(strokeId, pl, shuttle)
     : strokeId;
   if (!shuttle.inPlay) return { player: pl, shuttle, hitstop: 0 };
 
@@ -358,7 +357,7 @@ function resolveSwing(
   // From the HITTER's own viewpoint "left" is screen-left; aimTargetForStroke takes
   // aimX as court-space left(−)/right(+), and for side 0 (near, facing up the court)
   // screen-left maps to court-left, so the sign passes through directly.
-  const aimX = input.autoStroke ? aimXFromTiming(dt) : input.aimX;
+  const aimX = input.timingAim ? aimXFromTiming(dt) : input.aimX;
   const target = aimTargetForStroke(stroke.aim, side, opponent, aimX, input.aimY, accuracy);
   const launch = solveArc(shuttle.pos, shuttle.z, target, stroke, power);
   const hitstop = diving ? HITSTOP_WEAK : HITSTOP[quality];
@@ -421,23 +420,15 @@ function aimXFromTiming(dt: number): number {
 }
 
 /**
- * Pick the human's stroke TYPE from the shot the player is shaping — DEPTH (aimY, the
- * move dir held at contact) × ball HEIGHT × distance-to-net — instead of a stroke menu:
- *   - high ball aimed DEEP   → smash (attack down into the deep court)
- *   - aimed at the NET, close → drop (feather it just over)
- *   - everything else        → clear (the safe neutral rally shot)
- * A low ball can't satisfy the smash height gate, so it falls through to clear and the
- * swing never whiffs on a mis-picked stroke (the "auto-downgrade" the player expects).
+ * The human taps a stroke key directly, but some strokes are illegal in the current
+ * context (a smash needs a high ball, a drop needs to be near the net). Rather than
+ * punish the player with a whiff for tapping a key they can't legally play, we DOWNGRADE
+ * an impossible stroke to a safe clear. A legal stroke passes through unchanged. (The AI
+ * skips this — its named-but-illegal strokes still carry the misfire risk.)
  */
-function strokeFromShot(aimY: number, z: number, netDist: number): StrokeId {
-  const SMASH_Z = STROKES.smash.fault?.kind === 'min-contact-z' ? STROKES.smash.fault.z : 70;
-  const dropFault = STROKES.drop.fault;
-  const dropDist = dropFault?.kind === 'max-net-dist' ? dropFault.dist : 200;
-  // Aiming deep with a high ball → kill it.
-  if (aimY > 0.5 && z >= SMASH_Z) return 'smash';
-  // Aiming at the net from close range → feather a drop.
-  if (aimY < -0.5 && netDist <= dropDist) return 'drop';
-  return 'clear';
+function downgradeIfFaulted(strokeId: StrokeId, pl: PlayerState, shuttle: ShuttleState): StrokeId {
+  const stroke = STROKES[strokeId] ?? STROKES.clear;
+  return faultMisfire(stroke, pl, shuttle) ? 'clear' : strokeId;
 }
 
 /** Per-quality placement accuracy (0..1): how precisely the aim lands. */

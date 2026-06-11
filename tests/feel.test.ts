@@ -42,8 +42,9 @@ function rally(shuttleOver: Partial<ShuttleState> = {}): GameState {
   };
 }
 
-// A human swing: autoStroke on (the sim picks the shot from depth × height), no aim.
-const swing: InputFrame = { ...NO_INPUT, swing: true, autoStroke: true };
+// A human swing: an explicit stroke, with timingAim on so the sim derives left/right
+// placement from the swing timing (the human mechanic). Default key = clear.
+const swing: InputFrame = { ...NO_INPUT, swing: true, timingAim: true, stroke: 'clear' };
 
 describe('timing window', () => {
   it('a swing at the sweet-spot height connects as "perfect"', () => {
@@ -77,38 +78,52 @@ describe('hit-stop', () => {
   });
 });
 
-describe('stroke type from depth × ball height', () => {
-  // Depth comes from the move dir held AT CONTACT (aimY/moveX): for P1 (near side),
-  // pushing toward the net (moveX −1 = screen-up) → shallow; pulling to the baseline
-  // (moveX +1) → deep. Stroke TYPE then emerges from depth × ball height.
-  const deepSwing: InputFrame = { ...swing, moveX: 1, aimY: 1 };
-  const netSwing: InputFrame = { ...swing, moveX: -1, aimY: -1 };
+describe('explicit stroke selection (J/K/L/Space) + auto-downgrade', () => {
+  // The human now TAPS the stroke key directly (smash/drop/drive/clear). The sim plays
+  // it as named, but downgrades an illegal stroke to a safe clear instead of whiffing.
+  const smashKey: InputFrame = { ...swing, stroke: 'smash' };
+  const dropKey: InputFrame = { ...swing, stroke: 'drop' };
+  const driveKey: InputFrame = { ...swing, stroke: 'drive' };
 
-  it('a HIGH ball aimed DEEP becomes a smash', () => {
-    // High ball (above the smash gate z≥70), pulled deep → kill it.
-    const next = step(rally({ z: 90, vz: 0 }), deepSwing, NO_INPUT);
+  it('tapping smash on a HIGH ball plays a smash', () => {
+    // High ball (above the smash gate z≥70) → the smash is legal, plays as named.
+    const next = step(rally({ z: 90, vz: 0 }), smashKey, NO_INPUT);
     expect(next.p1.lastStroke).toBe('smash');
   });
 
-  it('a LOW ball aimed deep auto-downgrades to a clear (no whiff)', () => {
-    // Same deep intent but the ball is too low to smash → falls back to clear, and the
-    // swing still CONNECTS (it is not a misfire/whiff).
-    const next = step(rally({ z: STRIKE_Z, vz: 0 }), deepSwing, NO_INPUT);
+  it('tapping smash on a LOW ball auto-downgrades to a clear (no whiff)', () => {
+    // Ball too low to smash → falls back to clear, and the swing still CONNECTS.
+    const next = step(rally({ z: STRIKE_Z, vz: 0 }), smashKey, NO_INPUT);
     expect(next.p1.lastStroke).toBe('clear');
     expect(next.p1.lastQuality).not.toBe('miss');
     expect(next.shuttle.lastHitBy).toBe(0);
   });
 
-  it('a ball aimed at the NET from near the net becomes a drop', () => {
+  it('tapping drop from NEAR the net plays a drop', () => {
     // Place P1 close to the net so drop's max-net-dist gate passes.
     const state = rally({ pos: { x: COURT.width / 2, y: NET_Y + 80 }, z: STRIKE_Z, vz: 0 });
     const near = { ...state, p1: { ...state.p1, pos: { x: COURT.width / 2, y: NET_Y + 80 } } };
-    const next = step(near, netSwing, NO_INPUT);
+    const next = step(near, dropKey, NO_INPUT);
     expect(next.p1.lastStroke).toBe('drop');
   });
 
-  it('neutral depth plays a safe clear', () => {
-    const next = step(rally(), swing, NO_INPUT); // aimY 0
+  it('tapping drop from DEEP court auto-downgrades to a clear (no whiff)', () => {
+    // P1 is at NET_Y+100 (≥ drop max-net-dist 200? no — 100 ≤ 200, so legal). Push
+    // far back past the gate so the drop is illegal and downgrades.
+    const state = rally({ z: STRIKE_Z, vz: 0 });
+    const deep = { ...state, p1: { ...state.p1, pos: { x: COURT.width / 2, y: COURT.depth - 10 } }, shuttle: { ...state.shuttle, pos: { x: COURT.width / 2, y: COURT.depth - 10 } } };
+    const next = step(deep, dropKey, NO_INPUT);
+    expect(next.p1.lastStroke).toBe('clear');
+    expect(next.p1.lastQuality).not.toBe('miss');
+  });
+
+  it('tapping drive plays a drive (no fault gate, always legal)', () => {
+    const next = step(rally(), driveKey, NO_INPUT);
+    expect(next.p1.lastStroke).toBe('drive');
+  });
+
+  it('tapping clear (Space) plays a clear', () => {
+    const next = step(rally(), swing, NO_INPUT);
     expect(next.p1.lastStroke).toBe('clear');
   });
 });

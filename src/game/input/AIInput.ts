@@ -160,9 +160,10 @@ export class AIInput implements InputSource {
     const moveX = Math.abs(dx) <= this.p.deadzone ? 0 : dx > 0 ? 1 : -1;
     const moveY = Math.abs(dy) <= this.p.deadzone ? 0 : dy > 0 ? 1 : -1;
     // The AI gives no explicit aim — it relies on the stroke's natural auto-placement
-    // (hit away from the human). aimX/aimY = 0 selects that fallback in the sim. The
-    // AI names its stroke explicitly (autoStroke false) and edge-swings.
-    return { moveX, moveY, swing, stroke, autoStroke: false, dive, aimX: 0, aimY: 0 };
+    // (hit away from the human). aimX/aimY = 0 selects that fallback in the sim. It uses
+    // explicit (named) strokes and explicit aim, so timingAim is false (no timing-based
+    // left/right — that's the human's mechanic).
+    return { moveX, moveY, swing, stroke, timingAim: false, dive, aimX: 0, aimY: 0 };
   }
 
   /** Predict where the shuttle crosses the AI's strike height, with error. */

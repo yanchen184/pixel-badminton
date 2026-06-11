@@ -128,37 +128,49 @@ export function aimTargetForStroke(
   aimY = 0,
   accuracy = 1,
 ): Vec2 {
-  // Opponent's half spans y∈[0,NET_Y) for hitter side 0, (NET_Y,depth] for side 1.
-  const half = side === 0 ? { near: NET_Y, far: 0 } : { near: NET_Y, far: COURT.depth };
-  // Depth band: aimY -1 = near the net, +1 = deep baseline, 0 = mid.
-  const deep = side === 0 ? COURT.depth * 0.12 : COURT.depth * 0.88;
-  const front = side === 0 ? NET_Y - 70 : NET_Y + 70;
+  // The corners of the opponent's open court. Pushed RIGHT to the lines so a fully
+  // committed aim actually thumps the baseline / sideline — that's the "I hit the
+  // corner" payoff a timid 0.12/0.78 box never gave. The depth axis runs from just
+  // past the net (`front`) to the deep baseline (`deep`).
+  const deep = side === 0 ? COURT.depth * 0.04 : COURT.depth * 0.96; // hard on the baseline
+  const front = side === 0 ? NET_Y - 70 : NET_Y + 70; // just over the net
   const mid = (deep + front) / 2;
+  const xEdgeL = COURT.width * 0.08; // hard on the left sideline
+  const xEdgeR = COURT.width * 0.92; // hard on the right sideline
+  const centerX = COURT.width * 0.5;
 
   // The stroke's natural depth zone (used when the player gives no vertical aim).
   const naturalY =
     aim === 'net' ? (side === 0 ? NET_Y - 30 : NET_Y + 30)
     : aim === 'frontcourt' ? front
-    : deep; // deep / bodyline default deep
+    : aim === 'deep' || aim === 'bodyline' ? deep
+    : mid;
 
-  let targetY = aimY < 0 ? front : aimY > 0 ? deep : aim === 'deep' || aim === 'bodyline' ? naturalY : mid;
+  // Depth: aimY is CONTINUOUS in [-1,+1] (−1 = net, +1 = baseline). Interpolate from
+  // the stroke's natural zone toward whichever extreme the player is pushing, so a
+  // full pull lands ON the baseline and a partial pull lands partway — no 3-step snap.
+  const targetYExtreme = aimY < 0 ? front : deep;
+  let targetY = lerp(naturalY, targetYExtreme, Math.min(1, Math.abs(aimY)));
 
-  // Horizontal: aimX picks the side of the court; with no aim, hit away from the
-  // opponent (the old auto-placement, kept as the fallback).
-  const xLeft = COURT.width * 0.22;
-  const xRight = COURT.width * 0.78;
-  const xAway = opponent.pos.x < COURT.width / 2 ? xRight : xLeft;
-  const xBody = opponent.pos.x;
-  let targetX =
-    aimX < 0 ? xLeft : aimX > 0 ? xRight : aim === 'bodyline' ? xBody : xAway;
+  // Horizontal: aimX is CONTINUOUS in [-1,+1] from swing timing (−1 left … +1 right).
+  // Interpolate from center out to the sideline so a hard mistime thumps the edge and
+  // a slight one drifts gently — the placement is as fine as your timing. With no aim
+  // held (and a non-bodyline stroke) fall back to hitting away from the opponent.
+  const xAway = opponent.pos.x < COURT.width / 2 ? xEdgeR : xEdgeL;
+  let targetX: number;
+  if (aimX === 0) {
+    targetX = aim === 'bodyline' ? opponent.pos.x : xAway;
+  } else {
+    const edge = aimX < 0 ? xEdgeL : xEdgeR;
+    targetX = lerp(centerX, edge, Math.min(1, Math.abs(aimX)));
+  }
 
-  // Accuracy blend: a mistimed swing drifts toward the safe center of the open court.
-  const centerX = COURT.width * 0.5;
+  // Accuracy blend: a mistimed swing drifts toward the safe center of the open court;
+  // a perfect swing (accuracy 1) lands exactly on the corner you aimed.
   const centerY = (front + deep) / 2;
   targetX = lerp(centerX, targetX, accuracy);
   targetY = lerp(centerY, targetY, accuracy);
 
-  void half; // (kept for readability of the half geometry above)
   return { x: targetX, y: targetY };
 }
 

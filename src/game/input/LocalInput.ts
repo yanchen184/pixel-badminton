@@ -4,23 +4,25 @@ import { getTouchIntent } from './touchControls';
 import type { StrokeId } from '@/data/strokes';
 
 /**
- * Keyboard controller for the human player (P1, left side).
- * WASD / arrow keys to MOVE, Space / J to swing — TWO hands, two axes, no third.
+ * Keyboard controller for the human player (P1, left side). Left hand MOVES, right
+ * hand SWINGS — and the swing key you press picks the SHOT TYPE:
  *
- * The whole control model is built so a phone player (left thumb = joystick, right
- * thumb = swing/dive) never needs a third finger:
- *
- *   DEPTH (前後/網前↔後場) = the MOVE DIRECTION you're holding AT THE MOMENT you swing.
- *     Pushing toward the net (screen-up for P1) = a short ball near the net; pulling
- *     toward your baseline (screen-down) = a deep ball; neutral = mid-court.
+ *   STROKE TYPE = which swing key you tap:
+ *     J = 殺球 smash   (fast, deep, downward kill — only on a high ball)
+ *     K = 吊球 drop    (feathered net shot — only from near the net)
+ *     L = 平抽 drive   (flat, quick straight push)
+ *     Space = 高遠球 clear (the safe floaty deep default)
+ *   Each is a press EDGE: tap to hit, time it against the shuttle. The sim still
+ *   applies fault gates, so a smash on a low ball auto-downgrades to a clear.
  *
  *   LEFT/RIGHT (左右落點) = your SWING TIMING (resolved in the sim, not here): swing a
  *     touch EARLY → the ball goes LEFT; swing LATE → it goes RIGHT; dead-on → center.
+ *     We send `timingAim:true` so the sim derives placement from timing.
  *
- *   STROKE TYPE (殺/吊/抽/高遠) emerges from depth × ball height — the player never
- *     selects it. So we send `autoStroke:true` and let the sim choose the shot.
+ *   DEPTH now comes from the chosen stroke (smash deep, drop net, …), so the move
+ *   direction no longer doubles as depth — move is purely positioning.
  *
- * Swing is a press EDGE (tap to hit, time it against the shuttle). No charge/hold.
+ *   魚躍救球 dive = Shift (K is now drop), or the on-screen dive button.
  *
  * Listens on window; the held-key set is sampled each tick so input is
  * frame-synchronous with the fixed-60Hz sim.
@@ -28,8 +30,10 @@ import type { StrokeId } from '@/data/strokes';
 export class LocalInput implements InputSource {
   readonly side: Side;
   private held = new Set<string>();
-  /** Swing-key held state on the PREVIOUS sample, for press-edge detection. */
-  private swingHeldLast = false;
+  /** Per-stroke-key held state on the PREVIOUS sample, for press-edge detection. */
+  private heldLast = new Set<string>();
+  /** On-screen swing button held state last sample (its own press edge). */
+  private touchSwingLast = false;
   private onDown = (e: KeyboardEvent) => {
     this.held.add(e.code);
     if (SWING_KEYS.has(e.code) || MOVE_KEYS.has(e.code)) e.preventDefault();
@@ -53,21 +57,31 @@ export class LocalInput implements InputSource {
     const right = this.held.has('KeyD') || this.held.has('ArrowRight') || touch.horiz > DZ;
     const up = this.held.has('KeyW') || this.held.has('ArrowUp') || touch.vert < -DZ;
     const down = this.held.has('KeyS') || this.held.has('ArrowDown') || touch.vert > DZ;
-    // Swing is a PRESS edge (just-pressed this tick). Tap to hit; the sim times the
-    // contact against the shuttle. No charge, no hold — one clean tap per swing.
-    const swingHeld = this.held.has('Space') || this.held.has('KeyJ') || touch.swing;
-    const swing = swingHeld && !this.swingHeldLast; // rising edge = press
-    this.swingHeldLast = swingHeld;
-    // Dive (魚躍救球): K / Shift, or the on-screen dive button.
+
+    // Each stroke key is its own PRESS edge. Tap J/K/L/Space to swing that shot; the
+    // sim times the contact against the shuttle. On-screen swing button supplies its
+    // own selected stroke via touch.stroke. First key pressed THIS tick wins.
+    let stroke: StrokeId | null = null;
+    for (const [code, id] of STROKE_KEYS) {
+      if (this.held.has(code) && !this.heldLast.has(code)) {
+        stroke = id;
+        break;
+      }
+    }
+    const touchSwingEdge = touch.swing && !this.touchSwingLast;
+    this.touchSwingLast = touch.swing;
+    if (stroke === null && touchSwingEdge) stroke = touch.stroke;
+    const swing = stroke !== null;
+
+    // Remember this tick's stroke-key state for next-tick edge detection.
+    this.heldLast.clear();
+    for (const [code] of STROKE_KEYS) if (this.held.has(code)) this.heldLast.add(code);
+
+    // Dive (魚躍救球): Shift (K is now the drop stroke), or the on-screen dive button.
     const dive =
-      this.held.has('KeyK') ||
       this.held.has('ShiftLeft') ||
       this.held.has('ShiftRight') ||
       touch.dive;
-
-    // Stroke is chosen by the sim from depth × ball height, never selected here, so we
-    // send autoStroke and `stroke` is just a harmless placeholder.
-    const stroke: StrokeId = 'clear';
 
     // L↔R court: the screen's up/down axis is logic X; the screen's left/right
     // axis (toward/away from the vertical net) is logic Y. Map the keys to what
@@ -76,14 +90,19 @@ export class LocalInput implements InputSource {
     const moveX: -1 | 0 | 1 = down && !up ? 1 : up && !down ? -1 : 0;
     const moveY: -1 | 0 | 1 = right && !left ? 1 : left && !right ? -1 : 0;
 
-    // DEPTH (aimY): the move direction at this contact. For P1 (near side), pushing
-    // toward the net is screen-UP = moveX −1, which should aim a SHALLOW (net) ball;
-    // pulling toward the baseline (screen-DOWN, moveX +1) aims DEEP. So depth = moveX:
-    // −1 → net (aimY −1), +1 → deep (aimY +1), 0 → mid. The sim only reads aimY on the
-    // tick a swing connects, so this naturally means "the dir you held when you hit".
-    // LEFT/RIGHT (aimX) is left at 0 — the sim derives it from swing timing.
-    const aimY = moveX;
-    return { moveX, moveY, swing, stroke, autoStroke: true, dive, aimX: 0, aimY };
+    // Stroke is now picked by which key you tapped (above). Depth comes from the stroke
+    // itself, so we no longer fold the move dir into aimY. LEFT/RIGHT is derived by the
+    // sim from swing TIMING — we flag timingAim so it ignores aimX and uses the timing.
+    return {
+      moveX,
+      moveY,
+      swing,
+      stroke: stroke ?? 'clear',
+      timingAim: true,
+      dive,
+      aimX: 0,
+      aimY: 0,
+    };
   }
 
   dispose(): void {
@@ -93,7 +112,15 @@ export class LocalInput implements InputSource {
   }
 }
 
-const SWING_KEYS = new Set(['Space', 'KeyJ', 'KeyK', 'ShiftLeft', 'ShiftRight']);
+/** Stroke selector keys → the shot they fire. Order = priority if several are pressed. */
+const STROKE_KEYS: ReadonlyArray<readonly [string, StrokeId]> = [
+  ['KeyJ', 'smash'],
+  ['KeyK', 'drop'],
+  ['KeyL', 'drive'],
+  ['Space', 'clear'],
+];
+
+const SWING_KEYS = new Set(['Space', 'KeyJ', 'KeyK', 'KeyL', 'ShiftLeft', 'ShiftRight']);
 const MOVE_KEYS = new Set([
   'KeyA', 'KeyD', 'KeyW', 'KeyS',
   'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown',
