@@ -54,14 +54,6 @@ export type PlayerState = {
    * camera). null until the player's first swing. Set on every committed swing.
    */
   lastQuality: SwingQuality | null;
-  /**
-   * Frames the swing key has been held this load, 0..CHARGE_FULL (clamped). Builds
-   * while the held-charge signal is set and the player is ready (not on cooldown /
-   * diving); resets to 0 the moment a swing fires or the key releases. The renderer
-   * reads it to draw a charge ring; the sim turns it into bonus launch power on the
-   * connect. AI never charges (it edge-swings), so this stays 0 for the AI.
-   */
-  chargeFrames: number;
 };
 
 /** Quality of a swing's timing — drives feel (FX tier, power, accuracy). */
@@ -166,15 +158,6 @@ export const HITSTOP_PERFECT = 6; // freeze frames on a perfect connect
 export const HITSTOP_GOOD = 3;
 export const HITSTOP_WEAK = 1; // early/late
 
-// ---- Charge (hold-to-load a heavier swing; research #3 feedback layer) ----
-// Holding the swing key BEFORE the contact tick builds charge 0→1 over CHARGE_FULL
-// ticks. On the connect, charge adds up to CHARGE_BONUS extra launch power ON TOP OF
-// the timing multiplier — but a charged swing is still gated by timing, so you can't
-// just hold-and-mash: you commit to a big swing early, then must still hit the sweet
-// spot. A fully-charged perfect smash is the highest-power shot in the game.
-export const CHARGE_FULL = 30; // ticks of holding to reach full charge (0.5s)
-export const CHARGE_BONUS = 0.35; // max extra power fraction at full charge
-
 // ---- AI rubber-band ----
 export const MOMENTUM_MAX = 4; // clamp on the rally-momentum counter
 
@@ -225,7 +208,6 @@ function makePlayer(side: Side): PlayerState {
     diveDir: { x: 0, y: 0 },
     diveRecovery: 0,
     lastQuality: null,
-    chargeFrames: 0,
   };
 }
 
@@ -237,8 +219,8 @@ export function resetForServe(state: GameState, server: Side): GameState {
     phase: 'serve',
     server,
     phaseTimer: 45,
-    p1: { ...state.p1, pos: { ...makePlayer(0).pos }, facing: 'left', diveFrames: 0, diveDir: { x: 0, y: 0 }, diveRecovery: 0, chargeFrames: 0 },
-    p2: { ...state.p2, pos: { ...makePlayer(1).pos }, facing: 'right', diveFrames: 0, diveDir: { x: 0, y: 0 }, diveRecovery: 0, chargeFrames: 0 },
+    p1: { ...state.p1, pos: { ...makePlayer(0).pos }, facing: 'left', diveFrames: 0, diveDir: { x: 0, y: 0 }, diveRecovery: 0 },
+    p2: { ...state.p2, pos: { ...makePlayer(1).pos }, facing: 'right', diveFrames: 0, diveDir: { x: 0, y: 0 }, diveRecovery: 0 },
     hitstop: 0,
     shuttle: {
       pos: { x: serverPlayer.pos.x, y: serverPlayer.pos.y },

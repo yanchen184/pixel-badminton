@@ -5,13 +5,22 @@ import type { StrokeId } from '@/data/strokes';
 
 /**
  * Keyboard controller for the human player (P1, left side).
- * WASD / arrow keys to move, Space / J to swing.
+ * WASD / arrow keys to MOVE, Space / J to swing — TWO hands, two axes, no third.
  *
- * Stroke selection — the direction held WHEN you swing picks the shot:
- *   up + swing    → smash (attack a high ball)
- *   down + swing  → drop  (feather it over the net; play from the front)
- *   left/right    → drive (flat body-line push)
- *   no direction  → clear (safe deep lob; the default)
+ * The whole control model is built so a phone player (left thumb = joystick, right
+ * thumb = swing/dive) never needs a third finger:
+ *
+ *   DEPTH (前後/網前↔後場) = the MOVE DIRECTION you're holding AT THE MOMENT you swing.
+ *     Pushing toward the net (screen-up for P1) = a short ball near the net; pulling
+ *     toward your baseline (screen-down) = a deep ball; neutral = mid-court.
+ *
+ *   LEFT/RIGHT (左右落點) = your SWING TIMING (resolved in the sim, not here): swing a
+ *     touch EARLY → the ball goes LEFT; swing LATE → it goes RIGHT; dead-on → center.
+ *
+ *   STROKE TYPE (殺/吊/抽/高遠) emerges from depth × ball height — the player never
+ *     selects it. So we send `autoStroke:true` and let the sim choose the shot.
+ *
+ * Swing is a press EDGE (tap to hit, time it against the shuttle). No charge/hold.
  *
  * Listens on window; the held-key set is sampled each tick so input is
  * frame-synchronous with the fixed-60Hz sim.
@@ -19,7 +28,7 @@ import type { StrokeId } from '@/data/strokes';
 export class LocalInput implements InputSource {
   readonly side: Side;
   private held = new Set<string>();
-  /** Swing-key held state on the PREVIOUS sample, for release-edge detection. */
+  /** Swing-key held state on the PREVIOUS sample, for press-edge detection. */
   private swingHeldLast = false;
   private onDown = (e: KeyboardEvent) => {
     this.held.add(e.code);
@@ -44,14 +53,11 @@ export class LocalInput implements InputSource {
     const right = this.held.has('KeyD') || this.held.has('ArrowRight') || touch.horiz > DZ;
     const up = this.held.has('KeyW') || this.held.has('ArrowUp') || touch.vert < -DZ;
     const down = this.held.has('KeyS') || this.held.has('ArrowDown') || touch.vert > DZ;
-    // The swing key doubles as the charge key: HOLD to load the meter, RELEASE to
-    // fire. `charge` is the held state (drives the meter in the sim); `swing` is the
-    // release edge (the actual hit, timed against the shuttle at the release tick).
-    // A quick tap = release next frame = a precise, minimally-charged swing.
+    // Swing is a PRESS edge (just-pressed this tick). Tap to hit; the sim times the
+    // contact against the shuttle. No charge, no hold — one clean tap per swing.
     const swingHeld = this.held.has('Space') || this.held.has('KeyJ') || touch.swing;
-    const swing = this.swingHeldLast && !swingHeld; // falling edge = release
+    const swing = swingHeld && !this.swingHeldLast; // rising edge = press
     this.swingHeldLast = swingHeld;
-    const charge = swingHeld;
     // Dive (魚躍救球): K / Shift, or the on-screen dive button.
     const dive =
       this.held.has('KeyK') ||
@@ -59,15 +65,9 @@ export class LocalInput implements InputSource {
       this.held.has('ShiftRight') ||
       touch.dive;
 
-    // Stroke from the direction held at swing time (screen-space directions).
-    // up = attack/smash, down = drop, sideways = drive, none = safe clear.
-    const stroke: StrokeId = up
-      ? 'smash'
-      : down
-        ? 'drop'
-        : left || right
-          ? 'drive'
-          : 'clear';
+    // Stroke is chosen by the sim from depth × ball height, never selected here, so we
+    // send autoStroke and `stroke` is just a harmless placeholder.
+    const stroke: StrokeId = 'clear';
 
     // L↔R court: the screen's up/down axis is logic X; the screen's left/right
     // axis (toward/away from the vertical net) is logic Y. Map the keys to what
@@ -76,15 +76,14 @@ export class LocalInput implements InputSource {
     const moveX: -1 | 0 | 1 = down && !up ? 1 : up && !down ? -1 : 0;
     const moveY: -1 | 0 | 1 = right && !left ? 1 : left && !right ? -1 : 0;
 
-    // Placement aim reuses the held direction at swing time. The shot lands where
-    // you're pushing: ←/→ (screen horizontal) picks the court side, ↑/↓ (screen
-    // vertical) picks net-vs-deep. aimX is across-court, aimY is net(-1)→deep(+1).
-    // No direction held → {0,0} = safe auto-placement. The human is on the near
-    // half: pressing toward the net (screen-up, moveX=-1) aims SHALLOW (aimY=-1);
-    // pressing toward your own baseline (screen-down, moveX=+1) aims DEEP (aimY=+1).
-    const aimX: -1 | 0 | 1 = moveY;
-    const aimY: -1 | 0 | 1 = moveX; // moveX -1 (toward net) → shallow; +1 → deep
-    return { moveX, moveY, swing, stroke, dive, aimX, aimY, charge };
+    // DEPTH (aimY): the move direction at this contact. For P1 (near side), pushing
+    // toward the net is screen-UP = moveX −1, which should aim a SHALLOW (net) ball;
+    // pulling toward the baseline (screen-DOWN, moveX +1) aims DEEP. So depth = moveX:
+    // −1 → net (aimY −1), +1 → deep (aimY +1), 0 → mid. The sim only reads aimY on the
+    // tick a swing connects, so this naturally means "the dir you held when you hit".
+    // LEFT/RIGHT (aimX) is left at 0 — the sim derives it from swing timing.
+    const aimY = moveX;
+    return { moveX, moveY, swing, stroke, autoStroke: true, dive, aimX: 0, aimY };
   }
 
   dispose(): void {

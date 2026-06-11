@@ -16,8 +16,6 @@ import {
   SWING_REACH_Z,
   SWING_MAGNET_RANGE,
   SWING_MAGNET_PULL,
-  CHARGE_FULL,
-  CHARGE_BONUS,
   TIMING_PERFECT,
   TIMING_GOOD,
   TIMING_WINDOW,
@@ -110,20 +108,7 @@ export function step(state: GameState, inA: InputFrame, inB: InputFrame): GameSt
 function movePlayer(pl: PlayerState, input: InputFrame, side: Side, shuttle: ShuttleState): PlayerState {
   const facing: Facing4 = side === 0 ? 'left' : 'right';
   const swingCooldown = Math.max(0, pl.swingCooldown - 1);
-  // Charge meter: build while the key is HELD and the player is ready to swing
-  // (not on cooldown). Releasing the key drains it to 0 — EXCEPT on the firing tick:
-  // the release edge sets `swing` true while `charge` goes false, and resolveSwing
-  // must still see the loaded meter to spend it, so we hold the meter through a swing
-  // tick and let resolveSwing zero it on the connect. Being unable to swing drains it.
-  const canCharge = swingCooldown === 0 && pl.diveFrames === 0 && pl.diveRecovery === 0;
-  const chargeFrames = !canCharge
-    ? 0
-    : input.charge
-      ? Math.min(CHARGE_FULL, pl.chargeFrames + 1)
-      : input.swing
-        ? pl.chargeFrames // release-fire: preserve for resolveSwing to consume
-        : 0;
-  const baseFields = { ...pl, swingCooldown, facing, justHit: false, chargeFrames };
+  const baseFields = { ...pl, swingCooldown, facing, justHit: false };
 
   // --- Grounded after a dive: pinned, no move/swing, stamina recovers slowly. ---
   if (pl.diveRecovery > 0) {
@@ -287,6 +272,17 @@ function resolveSwing(
   if (!diving && (!swinging || pl.swingCooldown > 0)) {
     return { player: pl, shuttle, hitstop: 0 };
   }
+
+  // Auto-stroke (human controller): the shot is NOT picked from a stroke menu. The
+  // player gives DEPTH (input.aimY, from the move dir held at contact) and the sim
+  // reads the ball HEIGHT — the stroke TYPE emerges from that pair (see strokeFromShot):
+  //   high ball + deep   → smash      |  high ball + net → drop
+  //   low/mid + net      → drop       |  everything else → clear
+  // A low ball that can't be smashed simply resolves to a clear, so the swing never
+  // whiffs on a mis-selected stroke. The AI sets autoStroke false and names its stroke.
+  const requestedStroke: StrokeId = input.autoStroke
+    ? strokeFromShot(input.aimY, shuttle.z, distToNet(pl.pos))
+    : strokeId;
   if (!shuttle.inPlay) return { player: pl, shuttle, hitstop: 0 };
 
   const dx = shuttle.pos.x - pl.pos.x;
@@ -299,7 +295,7 @@ function resolveSwing(
 
   // A dive return is always a scrappy flat "drive" save, regardless of the held
   // stroke — you're lunging, not setting up a smash.
-  const effectiveStroke: StrokeId = diving ? 'drive' : strokeId;
+  const effectiveStroke: StrokeId = diving ? 'drive' : requestedStroke;
 
   if (!reachable) {
     // Mid-dive and the ball isn't in extended reach yet: keep lunging, no whiff.
@@ -312,32 +308,26 @@ function resolveSwing(
       facing: side === 0 ? 'left' : 'right',
       lastStroke: strokeId,
       lastQuality: 'miss',
-      chargeFrames: 0, // a swing (even a whiff) spends the charge
     };
     return { player: committed, shuttle, hitstop: 0 };
   }
 
-  // ---- Timing window: how close is the shuttle to the ideal contact moment? ----
-  // A dive auto-connects (no timing — it's a desperate save, always "good"). A
-  // normal swing measures |Δticks| to when the shuttle would sit at STRIKE_Z inside
-  // reach, and buckets that into a quality that scales power + placement accuracy.
-  const quality: SwingQuality = diving ? 'good' : swingQuality(shuttle);
+  // ---- Timing: how close is the shuttle to the ideal contact moment? ----
+  // The signed delta (early = +, late = −) drives BOTH a quality bucket (power +
+  // accuracy) AND, for the human, the left/right placement. A dive auto-connects
+  // (no timing — it's a desperate save, always "good", dead-center).
+  const dt = diving ? 0 : timingDelta(shuttle);
+  const quality: SwingQuality = diving ? 'good' : qualityFromDelta(dt, shuttle.vz);
   const accuracy = ACCURACY[quality];
-  // Charge bonus: 0 at no charge → CHARGE_BONUS at full, multiplied ON TOP of the
-  // timing power. A dive can't be charged (it's a reflex). A whiff already spent the
-  // charge above, so only a connect realises the loaded power.
-  const charge01 = diving ? 0 : pl.chargeFrames / CHARGE_FULL;
-  const power = POWER[quality] * (1 + charge01 * CHARGE_BONUS);
+  const power = POWER[quality];
 
   const committed: PlayerState = {
     ...pl,
     swingCooldown: SWING_COOLDOWN_FRAMES,
-    // The dive already paid its (heavy) stamina up front; don't double-charge.
     stamina: diving ? pl.stamina : Math.max(0, pl.stamina - SWING_COST),
     facing: side === 0 ? 'left' : 'right',
     lastStroke: effectiveStroke,
     lastQuality: quality,
-    chargeFrames: 0, // spent on the connect
     // Connecting on a dive ends the lunge immediately and starts the floor pin.
     diveFrames: diving ? 0 : pl.diveFrames,
     diveRecovery: diving ? DIVE_RECOVERY_FRAMES : pl.diveRecovery,
@@ -356,7 +346,15 @@ function resolveSwing(
     };
   }
 
-  const target = aimTargetForStroke(stroke.aim, side, opponent, input.aimX, input.aimY, accuracy);
+  // LEFT/RIGHT placement: for the human (autoStroke), derive it from SWING TIMING —
+  // an early swing (dt > 0) sends the ball LEFT, a late swing (dt < 0) sends it RIGHT,
+  // dead-on goes center. We map the signed dt across the timing window to a continuous
+  // aimX ∈ [−1,+1]. The AI keeps its explicit aimX (0 → auto-place away from human).
+  // From the HITTER's own viewpoint "left" is screen-left; aimTargetForStroke takes
+  // aimX as court-space left(−)/right(+), and for side 0 (near, facing up the court)
+  // screen-left maps to court-left, so the sign passes through directly.
+  const aimX = input.autoStroke ? aimXFromTiming(dt) : input.aimX;
+  const target = aimTargetForStroke(stroke.aim, side, opponent, aimX, input.aimY, accuracy);
   const launch = solveArc(shuttle.pos, shuttle.z, target, stroke, power);
   const hitstop = diving ? HITSTOP_WEAK : HITSTOP[quality];
 
@@ -368,35 +366,73 @@ function resolveSwing(
 }
 
 /**
- * Bucket a swing into a timing quality by how far the shuttle is (in ticks) from the
- * ideal contact moment — the tick it crosses STRIKE_Z on its way down (or, if still
- * rising / already low, the |Δheight| proxy). A perfect swing rewards the player who
- * waits for the sweet spot instead of mashing the key the instant the ball is near.
+ * Signed ticks from the ideal contact moment (the tick the shuttle crosses STRIKE_Z
+ * on its way down). POSITIVE = the ball is still ABOVE/ahead of the sweet spot, i.e.
+ * you swung EARLY; NEGATIVE = you swung LATE (it already dropped past the spot). This
+ * one number drives both the quality bucket and the human's left/right placement.
  */
-function swingQuality(shuttle: ShuttleState): SwingQuality {
-  // Δticks to the strike height. If descending, solve z(t)=STRIKE_Z; otherwise use
-  // the current height gap as a coarse proxy (an early swing on a high ball).
-  let dt: number;
+function timingDelta(shuttle: ShuttleState): number {
   if (shuttle.vz <= 0) {
-    // Falling (or flat): ticks until z hits STRIKE_Z under gravity from here.
+    // Falling (or flat): ticks until z hits STRIKE_Z under gravity from here. A ball
+    // still above the spot → positive dt (early); already below → negative (late).
     const dz = shuttle.z - STRIKE_Z;
-    // z(t) = z0 + vz t - 0.5 g t^2 = STRIKE_Z → 0.5 g t^2 - vz t - dz... solve.
+    // z(t) = z0 + vz t - 0.5 g t^2 = STRIKE_Z → 0.5 g t^2 - vz t - dz = 0, solve for t.
     const a = 0.5 * GRAVITY;
     const b = -shuttle.vz;
     const c = -dz;
     const disc = b * b - 4 * a * c;
-    dt = disc >= 0 ? (-b + Math.sqrt(disc)) / (2 * a) : Math.abs(dz) / 4;
-  } else {
-    // Rising: you swung early; gap measured as ticks to apex + a bit.
-    dt = shuttle.vz / GRAVITY + Math.abs(shuttle.z - STRIKE_Z) / 12;
+    if (disc >= 0) {
+      const t = (-b + Math.sqrt(disc)) / (2 * a);
+      // t>0 means the spot is in the future (ball above it) → early (+); the spot
+      // already passed (ball below) yields t<0 from the root → late (−). Mirror sign.
+      return t;
+    }
+    return dz / 4; // above spot → +, below → − (coarse proxy when no real root)
   }
+  // Rising: you swung early; gap measured as ticks to apex + a bit. Always early (+).
+  return shuttle.vz / GRAVITY + Math.abs(shuttle.z - STRIKE_Z) / 12;
+}
+
+/** Bucket a signed timing delta into a quality (power + accuracy tier). */
+function qualityFromDelta(dt: number, vz: number): SwingQuality {
   const a = Math.abs(dt);
   if (a <= TIMING_PERFECT) return 'perfect';
   if (a <= TIMING_GOOD) return 'good';
-  if (a <= TIMING_WINDOW) return shuttle.vz > 0 || dt > 0 ? 'early' : 'late';
-  // Outside the window but still in reach: a weak, off-timed contact (not a whiff —
-  // you got a racket on it, barely). Treat as the weakest connect.
-  return shuttle.vz > 0 ? 'early' : 'late';
+  // Outside good (in or past the window): a weak off-timed contact. Early if the ball
+  // was still high/ahead (dt>0 or rising), else late.
+  return dt > 0 || vz > 0 ? 'early' : 'late';
+}
+
+/**
+ * Map a signed timing delta to a continuous left/right aim ∈ [−1,+1]. EARLY (dt>0) →
+ * LEFT (negative aimX); LATE (dt<0) → RIGHT (positive aimX); dead-on → center. We
+ * scale by TIMING_WINDOW so a normal mistime spans most of the court and clamp the
+ * extremes — the placement is gentle near perfect timing and decisive at the edges.
+ */
+function aimXFromTiming(dt: number): number {
+  // dt>0 (early) should give aimX<0 (left): negate. Scale so |dt|=TIMING_WINDOW maps
+  // to a full-court ±1.
+  return clamp(-dt / TIMING_WINDOW, -1, 1);
+}
+
+/**
+ * Pick the human's stroke TYPE from the shot the player is shaping — DEPTH (aimY, the
+ * move dir held at contact) × ball HEIGHT × distance-to-net — instead of a stroke menu:
+ *   - high ball aimed DEEP   → smash (attack down into the deep court)
+ *   - aimed at the NET, close → drop (feather it just over)
+ *   - everything else        → clear (the safe neutral rally shot)
+ * A low ball can't satisfy the smash height gate, so it falls through to clear and the
+ * swing never whiffs on a mis-picked stroke (the "auto-downgrade" the player expects).
+ */
+function strokeFromShot(aimY: number, z: number, netDist: number): StrokeId {
+  const SMASH_Z = STROKES.smash.fault?.kind === 'min-contact-z' ? STROKES.smash.fault.z : 70;
+  const dropFault = STROKES.drop.fault;
+  const dropDist = dropFault?.kind === 'max-net-dist' ? dropFault.dist : 200;
+  // Aiming deep with a high ball → kill it.
+  if (aimY > 0.5 && z >= SMASH_Z) return 'smash';
+  // Aiming at the net from close range → feather a drop.
+  if (aimY < -0.5 && netDist <= dropDist) return 'drop';
+  return 'clear';
 }
 
 /** Per-quality placement accuracy (0..1): how precisely the aim lands. */

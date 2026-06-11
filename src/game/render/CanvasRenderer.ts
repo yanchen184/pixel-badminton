@@ -4,7 +4,6 @@ import {
   NET_HEIGHT,
   SWING_REACH,
   SWING_REACH_Z,
-  CHARGE_FULL,
   type GameState,
   type PlayerState,
   type SwingQuality,
@@ -20,7 +19,7 @@ import { STROKES } from '@/data/strokes';
 /**
  * GREYBOX renderer — pure Canvas 2D, zero art assets. Everything is a primitive
  * (lines, circles, ellipses) so the game is fully playable while the *feel* (timing,
- * trajectory, hit-stop, charge, placement) is tuned before any skin exists. This is
+ * trajectory, hit-stop, placement) is tuned before any skin exists. This is
  * the Steam blockout step: prove the mechanics read clearly as geometry first.
  *
  * It OWNS the runtime loop: it drives the deterministic SimRunner at 60Hz via the
@@ -53,7 +52,6 @@ const COL = {
   reach: 'rgba(120,200,255,0.18)',
   reachRing: 'rgba(150,210,255,0.5)',
   landing: 'rgba(255,210,90,0.9)',
-  charge: '#ffe24d',
 } as const;
 
 /** Per-quality flash colour for the impact pop (tiers the connect feedback). */
@@ -390,16 +388,6 @@ export class CanvasRenderer {
     ctx.beginPath();
     ctx.arc(cx, top, bodyW * 0.55, 0, Math.PI * 2);
     ctx.fill();
-
-    // Charge ring around the head while loading a swing.
-    if (pl.chargeFrames > 0) {
-      const t = pl.chargeFrames / CHARGE_FULL;
-      ctx.strokeStyle = COL.charge;
-      ctx.lineWidth = 3.5 * scale;
-      ctx.beginPath();
-      ctx.arc(cx, top, bodyW * 0.95, -Math.PI / 2, -Math.PI / 2 + t * Math.PI * 2);
-      ctx.stroke();
-    }
 
     ctx.restore();
   }

@@ -14,20 +14,32 @@ export type InputFrame = {
   /**
    * Swing intent for THIS tick. This is an EDGE (just-pressed), not a held flag:
    * the player commits a swing on one tick and its timing (how close the shuttle is
-   * to the ideal contact moment) decides the quality. Holding the key does nothing
-   * after the first tick — you must time each swing.
+   * to the ideal contact moment) decides the quality AND the left/right placement.
+   * Holding the key does nothing after the first tick — you must time each swing.
    */
   swing: boolean;
   /** Which stroke to play if `swing` connects this tick. Defaults to clear. */
   stroke: StrokeId;
   /**
-   * Desired return placement, as a screen-space-ish direction the player held at the
-   * moment of the swing. The sim turns this into a landing quadrant in the
-   * opponent's half. {0,0} = no aim → safe deep center (new-player fallback).
-   * aimX: -1 left / +1 right across the court. aimY: -1 toward net / +1 deep.
+   * When true, IGNORE `stroke` and let the sim PICK the shot from the contact context
+   * instead — depth (the move direction held at contact) × ball height: a high ball
+   * pushed deep becomes a smash, a low ball nudged toward the net becomes a drop, the
+   * rest a safe clear. This is how the human controller works: two hands, two axes,
+   * no third-finger stroke menu (mobile-friendly). The AI leaves this false and names
+   * its stroke explicitly in `stroke`.
    */
-  aimX: -1 | 0 | 1;
-  aimY: -1 | 0 | 1;
+  autoStroke: boolean;
+  /**
+   * Desired return placement in the opponent's half.
+   *   aimX: continuous left↔right, −1 (full left) … 0 (center) … +1 (full right).
+   *     For the human this is DERIVED FROM SWING TIMING (early = left, late = right);
+   *     for the AI it stays 0 (the stroke auto-places away from the opponent).
+   *   aimY: continuous depth, −1 (net) … 0 (mid) … +1 (deep baseline). For the human
+   *     this is the move direction held at contact (toward net = shallow, toward
+   *     baseline = deep). {0,0} = safe deep center (new-player fallback).
+   */
+  aimX: number;
+  aimY: number;
   /**
    * Diving save intent. When set, the player lunges along their current move
    * direction (or toward the shuttle if standing still) for a few frames with an
@@ -35,16 +47,9 @@ export type InputFrame = {
    * or too low on stamina.
    */
   dive: boolean;
-  /**
-   * Charge HELD this tick (distinct from `swing`, the release edge). While true and
-   * the player is ready, a charge meter builds 0→1 over CHARGE_FULL ticks; on the
-   * connecting swing it adds bonus launch power (still gated by timing). Releasing
-   * the key (charge false) resets the meter. The AI never sets this — it edge-swings.
-   */
-  charge: boolean;
 };
 
-export const NO_INPUT: InputFrame = { moveX: 0, moveY: 0, swing: false, stroke: DEFAULT_STROKE, aimX: 0, aimY: 0, dive: false, charge: false };
+export const NO_INPUT: InputFrame = { moveX: 0, moveY: 0, swing: false, stroke: DEFAULT_STROKE, autoStroke: false, aimX: 0, aimY: 0, dive: false };
 
 export interface InputSource {
   /** Which side this source controls. */

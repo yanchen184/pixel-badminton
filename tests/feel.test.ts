@@ -6,16 +6,15 @@ import {
   COURT,
   NET_Y,
   STRIKE_Z,
-  CHARGE_FULL,
   HITSTOP_PERFECT,
   type GameState,
   type ShuttleState,
 } from '@/data/gameState';
 
 /**
- * "Feel" mechanics: timing window, hit-stop, and charge. These are the three
- * structural pillars added to fix the flat, randomy old game — they live in the
- * pure sim, so we can assert them deterministically here before any renderer exists.
+ * "Feel" mechanics: timing window, hit-stop, and the two-axis swing model (depth from
+ * the move dir at contact → stroke type; timing → left/right placement). These pillars
+ * live in the pure sim, so we can assert them deterministically here.
  *
  * The setup places P1 (near side) exactly on a reachable shuttle so a single swing
  * resolves a hit, and lets us pin the shuttle's height/velocity to land in a chosen
@@ -43,23 +42,8 @@ function rally(shuttleOver: Partial<ShuttleState> = {}): GameState {
   };
 }
 
-const swing: InputFrame = { ...NO_INPUT, swing: true, stroke: 'clear' };
-const hold: InputFrame = { ...NO_INPUT, charge: true, stroke: 'clear' };
-
-/**
- * Drive the held-charge meter up by `frames` ticks without firing a swing. We re-pin
- * the shuttle to the sweet spot after each tick so gravity doesn't drift it out of
- * the perfect window — we're isolating the charge meter, not the flight.
- */
-function chargeFor(state: GameState, frames: number): GameState {
-  let s = state;
-  const pin = state.shuttle;
-  for (let i = 0; i < frames; i++) {
-    s = step(s, hold, NO_INPUT);
-    s = { ...s, shuttle: { ...s.shuttle, z: pin.z, vz: pin.vz, pos: { ...pin.pos } } };
-  }
-  return s;
-}
+// A human swing: autoStroke on (the sim picks the shot from depth × height), no aim.
+const swing: InputFrame = { ...NO_INPUT, swing: true, autoStroke: true };
 
 describe('timing window', () => {
   it('a swing at the sweet-spot height connects as "perfect"', () => {
@@ -93,37 +77,66 @@ describe('hit-stop', () => {
   });
 });
 
-describe('charge', () => {
-  it('holding the swing key builds the charge meter, capped at CHARGE_FULL', () => {
-    const half = chargeFor(rally(), 10);
-    expect(half.p1.chargeFrames).toBe(10);
-    const over = chargeFor(rally(), CHARGE_FULL + 20);
-    expect(over.p1.chargeFrames).toBe(CHARGE_FULL);
+describe('stroke type from depth × ball height', () => {
+  // Depth comes from the move dir held AT CONTACT (aimY/moveX): for P1 (near side),
+  // pushing toward the net (moveX −1 = screen-up) → shallow; pulling to the baseline
+  // (moveX +1) → deep. Stroke TYPE then emerges from depth × ball height.
+  const deepSwing: InputFrame = { ...swing, moveX: 1, aimY: 1 };
+  const netSwing: InputFrame = { ...swing, moveX: -1, aimY: -1 };
+
+  it('a HIGH ball aimed DEEP becomes a smash', () => {
+    // High ball (above the smash gate z≥70), pulled deep → kill it.
+    const next = step(rally({ z: 90, vz: 0 }), deepSwing, NO_INPUT);
+    expect(next.p1.lastStroke).toBe('smash');
   });
 
-  it('a fully-charged swing launches the shuttle faster than an uncharged one', () => {
-    const speedOf = (s: GameState): number =>
-      Math.hypot(s.shuttle.vel.x, s.shuttle.vel.y);
-
-    // Uncharged: swing immediately (perfect timing, no charge).
-    const uncharged = step(rally(), swing, NO_INPUT);
-
-    // Charged: hold to full, then release-fire on a freshly-perfect ball so the
-    // timing quality matches but the charge bonus is added on top.
-    const loaded = chargeFor(rally(), CHARGE_FULL);
-    expect(loaded.p1.chargeFrames).toBe(CHARGE_FULL);
-    const charged = step(loaded, swing, NO_INPUT);
-
-    expect(charged.p1.lastQuality).toBe('perfect');
-    expect(speedOf(charged)).toBeGreaterThan(speedOf(uncharged));
-    // The connect spends the charge.
-    expect(charged.p1.chargeFrames).toBe(0);
+  it('a LOW ball aimed deep auto-downgrades to a clear (no whiff)', () => {
+    // Same deep intent but the ball is too low to smash → falls back to clear, and the
+    // swing still CONNECTS (it is not a misfire/whiff).
+    const next = step(rally({ z: STRIKE_Z, vz: 0 }), deepSwing, NO_INPUT);
+    expect(next.p1.lastStroke).toBe('clear');
+    expect(next.p1.lastQuality).not.toBe('miss');
+    expect(next.shuttle.lastHitBy).toBe(0);
   });
 
-  it('the AI never charges (edge-swings with charge=0)', () => {
-    // A held-charge tick on its own should not move a fresh charge onto the meter
-    // for a player given NO_INPUT (the AI's shape): charge stays 0.
-    const next = step(rally(), NO_INPUT, NO_INPUT);
-    expect(next.p1.chargeFrames).toBe(0);
+  it('a ball aimed at the NET from near the net becomes a drop', () => {
+    // Place P1 close to the net so drop's max-net-dist gate passes.
+    const state = rally({ pos: { x: COURT.width / 2, y: NET_Y + 80 }, z: STRIKE_Z, vz: 0 });
+    const near = { ...state, p1: { ...state.p1, pos: { x: COURT.width / 2, y: NET_Y + 80 } } };
+    const next = step(near, netSwing, NO_INPUT);
+    expect(next.p1.lastStroke).toBe('drop');
+  });
+
+  it('neutral depth plays a safe clear', () => {
+    const next = step(rally(), swing, NO_INPUT); // aimY 0
+    expect(next.p1.lastStroke).toBe('clear');
+  });
+});
+
+describe('left/right placement from swing timing', () => {
+  // Early swing (ball still above the sweet spot) → ball goes LEFT; late swing (ball
+  // dropped past the spot) → RIGHT; dead-on → center. We assert the landing X side.
+  const centerX = COURT.width / 2;
+
+  it('an EARLY swing places the ball LEFT of center', () => {
+    // Ball still high & rising-ish above STRIKE_Z → positive dt (early).
+    const next = step(rally({ z: STRIKE_Z + 40, vz: 0 }), swing, NO_INPUT);
+    expect(next.shuttle.lastHitBy).toBe(0);
+    expect(next.shuttle.vel.x).toBeLessThan(0); // heading left
+  });
+
+  it('a LATE swing places the ball RIGHT of center', () => {
+    // Ball already dropped below STRIKE_Z, still descending → negative dt (late).
+    const next = step(rally({ z: STRIKE_Z - 30, vz: -3 }), swing, NO_INPUT);
+    expect(next.shuttle.lastHitBy).toBe(0);
+    expect(next.shuttle.vel.x).toBeGreaterThan(0); // heading right
+  });
+
+  it('a dead-on swing places the ball roughly center', () => {
+    const next = step(rally({ z: STRIKE_Z, vz: 0 }), swing, NO_INPUT);
+    expect(next.shuttle.lastHitBy).toBe(0);
+    // landing X near center (within a quarter-court of the middle).
+    const landX = next.shuttle.landing?.x ?? centerX;
+    expect(Math.abs(landX - centerX)).toBeLessThan(COURT.width * 0.25);
   });
 });

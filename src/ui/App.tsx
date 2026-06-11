@@ -62,10 +62,12 @@ function Center({ children }: { children: React.ReactNode }) {
 }
 
 /**
- * How-to-play screen. Every line here mirrors the real key map in
- * game/input/LocalInput.ts — if controls change there, update this too. The single
- * thing players miss without a tutorial: the DIRECTION you hold when you swing picks
- * the shot, and you HOLD the swing key to charge then RELEASE to hit.
+ * How-to-play screen. Every line here mirrors the real control model in
+ * game/input/LocalInput.ts + game/sim/simulate.ts — if controls change there, update
+ * this too. The two things players miss without a tutorial:
+ *   1. 擊球瞬間「往哪移動」決定球的遠近（往網=近、往後=深）。
+ *   2. 揮拍「時機」同時決定強弱 + 左右（早=左、晚=右）。
+ * 只有兩隻手：左手搖桿、右手揮拍，不需要第三隻手選球種。
  */
 interface HowToProps {
   onContinue: () => void;
@@ -77,7 +79,8 @@ function HowTo({ onContinue, onBack }: HowToProps) {
     <div style={howtoWrap}>
       <h1 style={{ fontSize: 30, margin: '0 0 4px' }}>怎麼玩 🏸</h1>
       <p style={{ color: '#aaa', margin: 0, fontSize: 14 }}>
-        你在下方場區，把球打到對手場內落地就得分。先得 11 分獲勝。
+        你在下方場區，把球打到對手場內落地就得分。先得 11 分獲勝。<br />
+        只用兩隻手：<b>左手移動、右手揮拍</b>。球種不用選，看你怎麼打自然產生。
       </p>
 
       <Section title="移動">
@@ -85,16 +88,16 @@ function HowTo({ onContinue, onBack }: HowToProps) {
         <Row k="手機" v="左下角搖桿移動，右下角按鈕揮拍／魚躍。" />
       </Section>
 
-      <Section title="揮拍（最重要）">
-        <Row k="長按 空白鍵 ／ J" v="蓄力 — 按住把力量條充滿，放開才擊球。" />
-        <Row k="放開的「時機」" v="球落到擊球高度的瞬間放開 = Perfect，最快最準。早放/晚放會變弱球。" />
+      <Section title="揮拍時機 = 強弱 + 左右（最重要）">
+        <Row k="空白鍵 ／ J（點一下）" v="揮拍。球落到擊球高度的瞬間按 = Perfect，最快最準。" />
+        <Row k="揮太早" v="球往左飛。" />
+        <Row k="揮太晚" v="球往右飛。剛剛好則打正中。" />
       </Section>
 
-      <Section title="球路 = 揮拍時按的方向">
-        <Row k="按↑ 揮拍" v="殺球 — 高球往下扣殺，最快。" />
-        <Row k="按↓ 揮拍" v="吊球 — 輕放過網，貼網落地。" />
-        <Row k="按←或→ 揮拍" v="平抽 — 貼身快速平球。" />
-        <Row k="不按方向 揮拍" v="高遠球 — 安全的深球（預設）。" />
+      <Section title="球的遠近 = 揮拍當下往哪移動">
+        <Row k="往網子方向（前推）揮拍" v="近球 — 落在對手網前。球低就成切球。" />
+        <Row k="往自己底線（後拉）揮拍" v="深球 — 殺到對手後場。球夠高就成殺球。" />
+        <Row k="不推方向 揮拍" v="高遠球 — 安全的中後場深球（預設）。" />
       </Section>
 
       <Section title="魚躍救球">
