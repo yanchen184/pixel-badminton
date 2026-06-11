@@ -359,7 +359,20 @@ function resolveSwing(
   // screen-left maps to court-left, so the sign passes through directly.
   const aimX = input.timingAim ? aimXFromTiming(dt) : input.aimX;
   const target = aimTargetForStroke(stroke.aim, side, opponent, aimX, input.aimY, accuracy);
-  const launch = solveArc(shuttle.pos, shuttle.z, target, stroke, power);
+  // DEPTH ERROR from mistimed contact (human only): an EARLY swing (dt>0) over-hits and
+  // sails the shuttle LONG — past the baseline = OUT; a LATE swing (dt<0) under-hits and
+  // drops it SHORT — into the net = 掛網. Perfect/good timing stays in; only a real
+  // mistime risks a fault, so the timing window now governs in/out, not just placement.
+  const aimed = input.timingAim ? applyDepthError(target, dt, side) : target;
+  const launch = solveArc(shuttle.pos, shuttle.z, aimed, stroke, power);
+  // LATE (under-timed) human swing: kill some up-velocity so the arc no longer clears
+  // the tape — the shuttle dies in the net (掛網). solveArc always clears to its target,
+  // so this dip is the ONLY way a too-late swing actually faults short. Early/perfect
+  // and the AI (no timingAim) are untouched.
+  if (input.timingAim && dt < 0) {
+    const dip = NET_DIP_MAX * mistimeSeverity(dt);
+    if (dip > 0) launch.vz *= 1 - dip;
+  }
   const hitstop = diving ? HITSTOP_WEAK : HITSTOP[quality];
 
   return {
@@ -417,6 +430,50 @@ function aimXFromTiming(dt: number): number {
   // dt>0 (early) should give aimX<0 (left): negate. Scale so |dt|=TIMING_WINDOW maps
   // to a full-court ±1.
   return clamp(-dt / TIMING_WINDOW, -1, 1);
+}
+
+// A fully-mistimed swing's depth error. LONG pushes the landing well PAST the opponent
+// baseline (out): a perfect clear lands ~140px inside the court, so 220 sails it clean
+// over the line at full severity, and clips it near the line partway. NET_DIP is the
+// fraction the up-velocity is killed on a bad LATE swing — under-hit, the arc no longer
+// clears the tape and the shuttle dies in the net (掛網). Both ramp in only past "good".
+// A fully over-hit (early) swing lands THIS far past the opponent baseline (out of
+// court, y<0 for side 0). Absolute target so the fault doesn't depend on where the
+// accuracy-collapsed aim started — a hard mistime always sails out.
+// Air-drag (SHUTTLE_DRAG) bleeds horizontal speed, so the shuttle lands well SHORT of
+// its solveArc target (a clear aimed at the y≈24 baseline actually lands ~y140). To make
+// a worst over-hit truly clear the line we must AIM far past it; this deep phantom target,
+// after drag, lands just outside the court. Tuned by smoke until d≥window mistimes go out.
+const OUT_OVERSHOOT = 360; // px the worst over-hit AIMS past the baseline (pre-drag)
+const NET_DIP_MAX = 0.55; // max fraction of launch vz killed by a severe under-timed (late) swing
+
+/** Severity 0→1 of a mistime, measured past the "good" window up to the window edge. */
+function mistimeSeverity(dt: number): number {
+  const a = Math.abs(dt);
+  if (a <= TIMING_GOOD) return 0;
+  const span = Math.max(1, TIMING_WINDOW - TIMING_GOOD);
+  return clamp((a - TIMING_GOOD) / span, 0, 1);
+}
+
+/**
+ * Shift a landing target's DEPTH for an EARLY (over-hit) swing so it sails LONG — past
+ * the opponent's baseline = OUT. A LATE swing isn't pushed here (moving the target can't
+ * make the arc fall short — solveArc always clears the net to its target); the late fault
+ * is the net-dip below. Ramps in only past the "good" window so a clean shot stays in.
+ *
+ * `side` is the HITTER's side: side 0 hits toward the far half (small y, baseline at
+ * y≈0), so "long" means SMALLER y; side 1 is mirrored.
+ */
+function applyDepthError(target: Vec2, dt: number, side: Side): Vec2 {
+  if (dt <= 0) return target; // only an EARLY (over-hit) swing sails long
+  const sev = mistimeSeverity(dt);
+  if (sev === 0) return target;
+  // Lerp the landing depth from where it was aimed toward a point just OUTSIDE the far
+  // baseline, by severity — at full mistime it sails clear of the line (out), partway it
+  // clips near it (still in, but deep). Absolute outside-point so the result doesn't
+  // depend on the accuracy-collapsed start; x (left/right) is left alone.
+  const outsideBaseline = side === 0 ? -OUT_OVERSHOOT : COURT.depth + OUT_OVERSHOOT;
+  return { x: target.x, y: lerp(target.y, outsideBaseline, sev) };
 }
 
 /**
@@ -561,9 +618,20 @@ function serveTarget(server: Side): Vec2 {
 }
 
 function scorePoint(state: GameState): GameState {
-  // The side whose half the shuttle landed in LOSES the rally.
-  const landedSide: Side = state.shuttle.pos.y > NET_Y ? 0 : 1; // near half = side 0
-  const scoringSide: Side = landedSide === 0 ? 1 : 0;
+  const { x, y } = state.shuttle.pos;
+  // OUT OF BOUNDS: the shuttle landed outside the singles court (past a sideline or
+  // beyond a baseline). A fault belongs to whoever HIT it last — they sailed it long
+  // or wide, so they lose the rally regardless of which half it crossed into.
+  const hitter = state.shuttle.lastHitBy;
+  const outOfBounds = x < 0 || x > COURT.width || y < 0 || y > COURT.depth;
+  let scoringSide: Side;
+  if (outOfBounds && hitter !== null) {
+    scoringSide = hitter === 0 ? 1 : 0; // the hitter loses
+  } else {
+    // In bounds: the side whose half the shuttle landed in LOSES the rally.
+    const landedSide: Side = y > NET_Y ? 0 : 1; // near half = side 0
+    scoringSide = landedSide === 0 ? 1 : 0;
+  }
 
   const scores: [number, number] = [...state.scores];
   scores[scoringSide] += 1;
@@ -591,4 +659,8 @@ function scorePoint(state: GameState): GameState {
 
 function clamp(v: number, lo: number, hi: number): number {
   return Math.max(lo, Math.min(hi, v));
+}
+
+function lerp(a: number, b: number, t: number): number {
+  return a + (b - a) * t;
 }

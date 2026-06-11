@@ -128,6 +128,46 @@ describe('explicit stroke selection (J/K/L/Space) + auto-downgrade', () => {
   });
 });
 
+describe('faults: out of bounds (出界) + net (掛網) from mistimed swings', () => {
+  // The human (timingAim) can now FAULT: a badly EARLY swing over-hits and sails the
+  // shuttle past the baseline (out); a badly LATE swing under-hits into the net. Both
+  // make the HITTER (side 0 here) LOSE the rally. A clean swing always stays in.
+  // We hit, then run the rally out to the scored point and read the result.
+  const human: InputFrame = { ...NO_INPUT, swing: true, timingAim: true, stroke: 'clear' };
+
+  // Run from a hit frame until the point is scored (or a safety cap), returning the
+  // final state so we can read the landing + score.
+  function playOut(initial: GameState): GameState {
+    let s = step(initial, human, NO_INPUT);
+    for (let i = 0; i < 400 && s.phase !== 'point'; i++) {
+      s = step(s, NO_INPUT, NO_INPUT);
+    }
+    return s;
+  }
+
+  it('a perfectly-timed clear lands IN — the hitter (side 0) WINS the rally', () => {
+    const s = playOut(rally({ z: STRIKE_Z, vz: 0 }));
+    const { x, y } = s.shuttle.pos;
+    const inBounds = x >= 0 && x <= COURT.width && y >= 0 && y <= COURT.depth;
+    expect(inBounds).toBe(true);
+    expect(s.scores[0]).toBe(1); // side 0 scored
+  });
+
+  it('a badly EARLY swing sails OUT past the baseline — the hitter LOSES', () => {
+    // Ball well above the sweet spot (still reachable) → big early dt → over-hit long.
+    const s = playOut(rally({ z: STRIKE_Z + 55, vz: 0 }));
+    expect(s.shuttle.pos.y).toBeLessThan(0); // past side-1's baseline (out)
+    expect(s.scores[1]).toBe(1); // the opponent scores — hitter lost
+  });
+
+  it('a badly LATE swing dies in the NET on the hitter side — the hitter LOSES', () => {
+    // Ball dropped below the sweet spot, descending → late dt → under-hit short.
+    const s = playOut(rally({ z: STRIKE_Z - 45, vz: -3 }));
+    expect(s.shuttle.pos.y).toBeGreaterThan(NET_Y); // fell back on the hitter's own half
+    expect(s.scores[1]).toBe(1); // the opponent scores — hitter lost
+  });
+});
+
 describe('left/right placement from swing timing', () => {
   // Early swing (ball still above the sweet spot) → ball goes LEFT; late swing (ball
   // dropped past the spot) → RIGHT; dead-on → center. We assert the landing X side.
