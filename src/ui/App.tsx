@@ -1,37 +1,18 @@
-import { useEffect, useState } from 'react';
-import type { CourtManifest } from '@/data/court';
-import { loadCourt } from '@/data/court';
+import { useState } from 'react';
 import type { Difficulty } from '@/game/input/AIInput';
-import type { MatchConfig } from '@/game/scenes/MatchScene';
+import type { MatchConfig } from './GameView';
 import { GameView } from './GameView';
 
-type Screen = 'loading' | 'menu' | 'difficulty' | 'match';
+type Screen = 'menu' | 'difficulty' | 'match';
 
 export function App() {
-  const [screen, setScreen] = useState<Screen>('loading');
-  const [court, setCourt] = useState<CourtManifest | null>(null);
+  const [screen, setScreen] = useState<Screen>('menu');
   const [difficulty, setDifficulty] = useState<Difficulty>('medium');
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    (async () => {
-      try {
-        const crt = await loadCourt('main');
-        setCourt(crt);
-        setScreen('menu');
-      } catch (e) {
-        setError(String(e));
-      }
-    })();
-  }, []);
 
   const startMatch = (d: Difficulty) => {
     setDifficulty(d);
     setScreen('match');
   };
-
-  if (error) return <Center><p style={{ color: '#f88' }}>載入失敗：{error}</p></Center>;
-  if (screen === 'loading' || !court) return <Center><p>載入中…</p></Center>;
 
   if (screen === 'menu') {
     return (
@@ -60,7 +41,7 @@ export function App() {
   }
 
   // match
-  const config: MatchConfig = { court, difficulty };
+  const config: MatchConfig = { difficulty };
   return <GameView config={config} onExit={() => setScreen('menu')} />;
 }
 

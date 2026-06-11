@@ -48,7 +48,24 @@ export type PlayerState = {
   diveFrames: number; // frames of active lunge remaining (0 = not diving)
   diveDir: Vec2; // unit-ish direction of the current dive slide
   diveRecovery: number; // post-dive floor pin; >0 = grounded, locked out
+  /**
+   * Quality of the most recent connect (perfect/good/early/late/miss). The renderer
+   * reads this to tier the impact FX (a perfect smash flashes brighter + shakes the
+   * camera). null until the player's first swing. Set on every committed swing.
+   */
+  lastQuality: SwingQuality | null;
+  /**
+   * Frames the swing key has been held this load, 0..CHARGE_FULL (clamped). Builds
+   * while the held-charge signal is set and the player is ready (not on cooldown /
+   * diving); resets to 0 the moment a swing fires or the key releases. The renderer
+   * reads it to draw a charge ring; the sim turns it into bonus launch power on the
+   * connect. AI never charges (it edge-swings), so this stays 0 for the AI.
+   */
+  chargeFrames: number;
 };
+
+/** Quality of a swing's timing — drives feel (FX tier, power, accuracy). */
+export type SwingQuality = 'perfect' | 'good' | 'early' | 'late' | 'miss';
 
 export type ShuttleState = {
   pos: Vec2; // floor position (x,y) on the court plane
@@ -59,6 +76,14 @@ export type ShuttleState = {
   lastHitBy: Side | null;
   /** True while in flight; false when dead (point ended, awaiting serve). */
   inPlay: boolean;
+  /**
+   * Predicted floor landing point of the current flight, recomputed each tick the
+   * shuttle is in play. The renderer draws a shrinking ground marker here so the
+   * player knows where to run + when to swing. null when not in play.
+   */
+  landing: Vec2 | null;
+  /** Ticks until the shuttle reaches the landing point (drives the marker shrink). */
+  landingEta: number;
 };
 
 export type RallyPhase = 'serve' | 'rally' | 'point';
@@ -75,6 +100,18 @@ export type GameState = {
   /** Frames to wait on serve/point before next action. */
   phaseTimer: number;
   winner: Side | null;
+  /**
+   * Hit-stop / freeze frames. While > 0 the whole sim is frozen (no movement, no
+   * physics) — the renderer keeps drawing + plays FX, so a hard smash "lands with
+   * weight". Counts down one per tick. The single biggest cheap win for game feel.
+   */
+  hitstop: number;
+  /**
+   * Rally momentum for AI rubber-banding. Positive = the human is on a run (AI
+   * tightens up); negative = the human is losing (AI eases off so the score stays
+   * close). Clamped to [-MOMENTUM_MAX, MOMENTUM_MAX]; nudged on each scored point.
+   */
+  momentum: number;
 };
 
 // ---- Logic-space constants (deterministic) ----
@@ -89,8 +126,48 @@ export const POINTS_TO_WIN = 11;
 
 export const PLAYER_SPEED = 9.5; // logic px per tick (both axes)
 export const SWING_COOLDOWN_FRAMES = 14;
-export const SWING_REACH = 120; // floor distance to shuttle that counts as a hit
+export const SWING_REACH = 95; // floor distance to shuttle that counts as a hit
 export const SWING_REACH_Z = 150; // max shuttle height still reachable
+/**
+ * Magnetic assist: within this slop the player auto-aligns a fraction toward the
+ * shuttle's floor point each tick, so "run to the area" is enough — you don't need
+ * pixel-perfect positioning, but you DO have to be near (reach shrank to 95 to keep
+ * walking meaningful). Tuned so good positioning still beats sloppy positioning.
+ */
+export const SWING_MAGNET_RANGE = 150; // px slop where auto-align kicks in
+export const SWING_MAGNET_PULL = 0.18; // fraction of the gap closed per tick
+
+// ---- Timing window (the core of "feel"; research #1) ----
+// When a swing fires, we measure how far (in ticks) the shuttle is from the ideal
+// contact moment — the tick it would be at the comfortable strike height inside
+// reach. |dt| buckets into quality. Smaller = stricter = sweeter reward.
+export const TIMING_PERFECT = 3; // |dt| <= 3 ticks → perfect (sweet spot)
+export const TIMING_GOOD = 7; // |dt| <= 7 → good
+export const TIMING_WINDOW = 12; // |dt| <= 12 → early/late (still connects, weak)
+export const STRIKE_Z = 55; // the comfortable contact height we time against
+
+// ---- Shuttle flight (research #2: a readable badminton arc) ----
+// Horizontal air-drag per tick: the shuttle leaves fast then bleeds speed so it
+// decelerates into a steep drop — the signature badminton feel a constant-speed
+// arc completely lacks. Applied to vx/vy every tick the shuttle is airborne.
+export const SHUTTLE_DRAG = 0.988;
+
+// ---- Hit-stop tiers (research #2) ----
+export const HITSTOP_PERFECT = 6; // freeze frames on a perfect connect
+export const HITSTOP_GOOD = 3;
+export const HITSTOP_WEAK = 1; // early/late
+
+// ---- Charge (hold-to-load a heavier swing; research #3 feedback layer) ----
+// Holding the swing key BEFORE the contact tick builds charge 0→1 over CHARGE_FULL
+// ticks. On the connect, charge adds up to CHARGE_BONUS extra launch power ON TOP OF
+// the timing multiplier — but a charged swing is still gated by timing, so you can't
+// just hold-and-mash: you commit to a big swing early, then must still hit the sweet
+// spot. A fully-charged perfect smash is the highest-power shot in the game.
+export const CHARGE_FULL = 30; // ticks of holding to reach full charge (0.5s)
+export const CHARGE_BONUS = 0.35; // max extra power fraction at full charge
+
+// ---- AI rubber-band ----
+export const MOMENTUM_MAX = 4; // clamp on the rally-momentum counter
 
 // ---- Diving save (魚躍救球) ----
 export const DIVE_FRAMES = 10; // active lunge length: how long the slide lasts
@@ -109,12 +186,14 @@ export function createInitialState(): GameState {
       frame: 0,
       p1: makePlayer(0),
       p2: makePlayer(1),
-      shuttle: { pos: { x: COURT.width / 2, y: NET_Y }, z: 0, vel: { x: 0, y: 0 }, vz: 0, lastHitBy: null, inPlay: false },
+      shuttle: { pos: { x: COURT.width / 2, y: NET_Y }, z: 0, vel: { x: 0, y: 0 }, vz: 0, lastHitBy: null, inPlay: false, landing: null, landingEta: 0 },
       scores: [0, 0],
       phase: 'serve',
       server: 0,
       phaseTimer: 0,
       winner: null,
+      hitstop: 0,
+      momentum: 0,
     },
     0,
   );
@@ -136,6 +215,8 @@ function makePlayer(side: Side): PlayerState {
     diveFrames: 0,
     diveDir: { x: 0, y: 0 },
     diveRecovery: 0,
+    lastQuality: null,
+    chargeFrames: 0,
   };
 }
 
@@ -147,8 +228,9 @@ export function resetForServe(state: GameState, server: Side): GameState {
     phase: 'serve',
     server,
     phaseTimer: 45,
-    p1: { ...state.p1, pos: { ...makePlayer(0).pos }, facing: 'left', diveFrames: 0, diveDir: { x: 0, y: 0 }, diveRecovery: 0 },
-    p2: { ...state.p2, pos: { ...makePlayer(1).pos }, facing: 'right', diveFrames: 0, diveDir: { x: 0, y: 0 }, diveRecovery: 0 },
+    p1: { ...state.p1, pos: { ...makePlayer(0).pos }, facing: 'left', diveFrames: 0, diveDir: { x: 0, y: 0 }, diveRecovery: 0, chargeFrames: 0 },
+    p2: { ...state.p2, pos: { ...makePlayer(1).pos }, facing: 'right', diveFrames: 0, diveDir: { x: 0, y: 0 }, diveRecovery: 0, chargeFrames: 0 },
+    hitstop: 0,
     shuttle: {
       pos: { x: serverPlayer.pos.x, y: serverPlayer.pos.y },
       z: 90,
@@ -156,6 +238,8 @@ export function resetForServe(state: GameState, server: Side): GameState {
       vz: 0,
       lastHitBy: null,
       inPlay: false,
+      landing: null,
+      landingEta: 0,
     },
   };
 }

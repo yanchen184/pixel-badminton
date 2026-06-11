@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { step } from '@/game/sim/simulate';
 import { NO_INPUT } from '@/game/input/InputSource';
+import { AIInput } from '@/game/input/AIInput';
 import {
   createInitialState,
   COURT,
@@ -13,6 +14,40 @@ function advance(state: GameState, frames: number): GameState {
   let s = state;
   for (let i = 0; i < frames; i++) s = step(s, NO_INPUT, NO_INPUT);
   return s;
+}
+
+/**
+ * Run a full AI-vs-AI match (both sides driven by the real AIInput) and measure the
+ * length of each rally in HITS — a swingCooldown rising 0→nonzero is one committed
+ * swing. This is the rally-feel regression harness: a healthy game produces multi-hit
+ * rallies, not a string of 2-hit serve-and-miss points. Deterministic via fixed seeds.
+ */
+function playMatch(seedA: number, seedB: number, maxFrames = 6000) {
+  const ai0 = new AIInput('medium', 0, seedA);
+  const ai1 = new AIInput('medium', 1, seedB);
+  let s = createInitialState();
+  const rallyHits: number[] = [];
+  let cur = 0;
+  let prevCd0 = 0;
+  let prevCd1 = 0;
+  let prevPhase = s.phase;
+  for (let i = 0; i < maxFrames && s.winner === null; i++) {
+    const inA = ai0.sample(s);
+    const inB = ai1.sample(s);
+    s = step(s, inA, inB);
+    if (s.phase === 'rally') {
+      if (prevCd0 === 0 && s.p1.swingCooldown > 0) cur++;
+      if (prevCd1 === 0 && s.p2.swingCooldown > 0) cur++;
+    }
+    prevCd0 = s.p1.swingCooldown;
+    prevCd1 = s.p2.swingCooldown;
+    if (s.phase === 'point' && prevPhase === 'rally') {
+      rallyHits.push(cur);
+      cur = 0;
+    }
+    prevPhase = s.phase;
+  }
+  return { state: s, rallyHits };
 }
 
 describe('sim determinism', () => {
@@ -67,6 +102,20 @@ describe('win condition', () => {
     expect(Math.max(s.scores[0], s.scores[1])).toBeGreaterThanOrEqual(POINTS_TO_WIN);
     // Frozen: stepping a finished match returns the same state.
     expect(step(s, NO_INPUT, NO_INPUT)).toBe(s);
+  });
+});
+
+describe('rally feel (AI vs AI)', () => {
+  it('sustains multi-hit rallies rather than collapsing to 2-hit points', () => {
+    const { rallyHits } = playMatch(0x55aa33cc, 0x2545f491);
+    expect(rallyHits.length).toBeGreaterThanOrEqual(5);
+    // A degenerate game serves and immediately misses: almost every rally = 2 hits.
+    // A healthy game averages several exchanges. Require a meaningful average AND
+    // that not nearly every rally is the 2-hit minimum.
+    const avg = rallyHits.reduce((a, b) => a + b, 0) / rallyHits.length;
+    const twoHitters = rallyHits.filter((h) => h <= 2).length;
+    expect(avg).toBeGreaterThan(3);
+    expect(twoHitters / rallyHits.length).toBeLessThan(0.5);
   });
 });
 

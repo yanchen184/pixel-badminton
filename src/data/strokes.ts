@@ -62,8 +62,14 @@ export const STROKES: Record<StrokeId, StrokeProfile> = {
     id: 'smash',
     label: '殺球',
     apex: NET_HEIGHT + 20, // 90 — flat, just clears the tape
-    tof: [16, 24], // very fast
-    aim: 'frontcourt',
+    // Widened from [16,24] → [28,40]: still much faster than a clear, but now the
+    // receiver gets ~0.5s instead of ~0.27s — fast enough to feel like a kill, slow
+    // enough to read + react to. (Research #5: a too-fast shuttle reads as random.)
+    tof: [28, 40],
+    // A smash drives DOWN at the opponent's body, not into the open frontcourt — it's
+    // a power kill aimed to handcuff the receiver, so bodyline both reads true and
+    // keeps the shot deep enough to stay fast across the floor.
+    aim: 'bodyline',
     // Can only smash a ball that's still high; a low ball forces a clear instead.
     fault: { kind: 'min-contact-z', z: 70 },
     frames: 5,
@@ -90,8 +96,10 @@ export const STROKES: Record<StrokeId, StrokeProfile> = {
   serve: {
     id: 'serve',
     label: '發球',
-    apex: NET_HEIGHT + 50, // 120 — safe deep push, like legacy serve
-    tof: [20, 60],
+    // Just clears the net then descends into the receiver's strike zone — a fair,
+    // returnable push, NOT a floaty deep ball that sails over the receiver's head.
+    apex: NET_HEIGHT + 25, // 95
+    tof: [24, 40],
     aim: 'deep',
     fault: null,
     frames: 6,
@@ -103,31 +111,59 @@ export const DEFAULT_STROKE: StrokeId = 'clear';
 
 /**
  * Resolve a floor landing target for a stroke in the opponent's open court.
- * `side` is the HITTER's side. Mirrors the old aimTarget but branches by AimKind.
+ * `side` is the HITTER's side.
+ *
+ * Placement is now PLAYER-DRIVEN (research #6): `aimX`/`aimY` are the held direction
+ * at swing time (aimX: -1 left … +1 right across court; aimY: -1 toward net … +1
+ * deep). `accuracy` (0..1, from swing timing) blends the player's chosen spot toward
+ * the safe center as it drops — a mistimed swing can't be placed precisely. With no
+ * aim held we fall back to the stroke's natural zone aimed away from the opponent,
+ * so a new player who never touches the aim keys still gets sensible shots.
  */
 export function aimTargetForStroke(
   aim: AimKind,
   side: Side,
   opponent: { pos: Vec2 },
+  aimX = 0,
+  aimY = 0,
+  accuracy = 1,
 ): Vec2 {
-  // x: hit away from the opponent across the court, with margin.
-  const xAway = opponent.pos.x < COURT.width / 2 ? COURT.width * 0.78 : COURT.width * 0.22;
-  const xBody = opponent.pos.x; // bodyline: aim AT the opponent (quick, hard to set up)
+  // Opponent's half spans y∈[0,NET_Y) for hitter side 0, (NET_Y,depth] for side 1.
+  const half = side === 0 ? { near: NET_Y, far: 0 } : { near: NET_Y, far: COURT.depth };
+  // Depth band: aimY -1 = near the net, +1 = deep baseline, 0 = mid.
+  const deep = side === 0 ? COURT.depth * 0.12 : COURT.depth * 0.88;
+  const front = side === 0 ? NET_Y - 70 : NET_Y + 70;
+  const mid = (deep + front) / 2;
 
-  const deepY = side === 0 ? COURT.depth * 0.12 : COURT.depth * 0.88;
-  const frontY = side === 0 ? NET_Y - 80 : NET_Y + 80;
-  const netY = side === 0 ? NET_Y - 30 : NET_Y + 30; // just over the tape
+  // The stroke's natural depth zone (used when the player gives no vertical aim).
+  const naturalY =
+    aim === 'net' ? (side === 0 ? NET_Y - 30 : NET_Y + 30)
+    : aim === 'frontcourt' ? front
+    : deep; // deep / bodyline default deep
 
-  switch (aim) {
-    case 'deep':
-      return { x: xAway, y: deepY };
-    case 'frontcourt':
-      return { x: xAway, y: frontY };
-    case 'net':
-      return { x: xAway, y: netY };
-    case 'bodyline':
-      return { x: xBody, y: deepY };
-  }
+  let targetY = aimY < 0 ? front : aimY > 0 ? deep : aim === 'deep' || aim === 'bodyline' ? naturalY : mid;
+
+  // Horizontal: aimX picks the side of the court; with no aim, hit away from the
+  // opponent (the old auto-placement, kept as the fallback).
+  const xLeft = COURT.width * 0.22;
+  const xRight = COURT.width * 0.78;
+  const xAway = opponent.pos.x < COURT.width / 2 ? xRight : xLeft;
+  const xBody = opponent.pos.x;
+  let targetX =
+    aimX < 0 ? xLeft : aimX > 0 ? xRight : aim === 'bodyline' ? xBody : xAway;
+
+  // Accuracy blend: a mistimed swing drifts toward the safe center of the open court.
+  const centerX = COURT.width * 0.5;
+  const centerY = (front + deep) / 2;
+  targetX = lerp(centerX, targetX, accuracy);
+  targetY = lerp(centerY, targetY, accuracy);
+
+  void half; // (kept for readability of the half geometry above)
+  return { x: targetX, y: targetY };
+}
+
+function lerp(a: number, b: number, t: number): number {
+  return a + (b - a) * t;
 }
 
 /** Distance from a player to the net plane (used by drop's fault gate). */

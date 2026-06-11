@@ -5,6 +5,7 @@ import {
   type Side,
   type Vec2,
   type Facing4,
+  type SwingQuality,
   COURT,
   NET_Y,
   NET_HEIGHT,
@@ -13,6 +14,19 @@ import {
   SWING_COOLDOWN_FRAMES,
   SWING_REACH,
   SWING_REACH_Z,
+  SWING_MAGNET_RANGE,
+  SWING_MAGNET_PULL,
+  CHARGE_FULL,
+  CHARGE_BONUS,
+  TIMING_PERFECT,
+  TIMING_GOOD,
+  TIMING_WINDOW,
+  STRIKE_Z,
+  SHUTTLE_DRAG,
+  HITSTOP_PERFECT,
+  HITSTOP_GOOD,
+  HITSTOP_WEAK,
+  MOMENTUM_MAX,
   PLAYER_SPEED,
   PLAYER_MARGIN,
   DIVE_FRAMES,
@@ -51,6 +65,13 @@ export function step(state: GameState, inA: InputFrame, inB: InputFrame): GameSt
 
   const frame = state.frame + 1;
 
+  // ---- Hit-stop: the whole sim is frozen while > 0 (weight on impact). ----
+  // We still advance the frame counter (so the renderer ticks + FX play), but no
+  // movement or physics — the smash "lands" for a few frames before resuming.
+  if (state.hitstop > 0) {
+    return { ...state, frame, hitstop: state.hitstop - 1 };
+  }
+
   if (state.phase === 'serve' || state.phase === 'point') {
     const timer = state.phaseTimer - 1;
     if (timer > 0) return { ...state, frame, phaseTimer: timer };
@@ -64,27 +85,44 @@ export function step(state: GameState, inA: InputFrame, inB: InputFrame): GameSt
 
   let shuttle = stepShuttle(state.shuttle);
 
-  const r1 = resolveSwing(p1, inA.swing, inA.stroke, shuttle, 0, p2);
+  let hitstop = 0;
+  const r1 = resolveSwing(p1, inA, shuttle, 0, p2);
   p1 = r1.player;
   shuttle = r1.shuttle;
-  const r2 = resolveSwing(p2, inB.swing, inB.stroke, shuttle, 1, p1);
+  hitstop = Math.max(hitstop, r1.hitstop);
+  const r2 = resolveSwing(p2, inB, shuttle, 1, p1);
   p2 = r2.player;
   shuttle = r2.shuttle;
+  hitstop = Math.max(hitstop, r2.hitstop);
 
   shuttle = applyNet(shuttle, state.shuttle);
+  shuttle = predictLanding(shuttle);
 
   // Scoring: shuttle hit the floor.
   if (shuttle.inPlay && shuttle.z <= 0) {
-    return scorePoint({ ...state, frame, p1, p2, shuttle: { ...shuttle, z: 0 } });
+    return scorePoint({ ...state, frame, p1, p2, shuttle: { ...shuttle, z: 0 }, hitstop: 0 });
   }
 
-  return { ...state, frame, p1, p2, shuttle };
+  return { ...state, frame, p1, p2, shuttle, hitstop };
 }
 
 function movePlayer(pl: PlayerState, input: InputFrame, side: Side, shuttle: ShuttleState): PlayerState {
   const facing: Facing4 = side === 0 ? 'left' : 'right';
   const swingCooldown = Math.max(0, pl.swingCooldown - 1);
-  const baseFields = { ...pl, swingCooldown, facing, justHit: false };
+  // Charge meter: build while the key is HELD and the player is ready to swing
+  // (not on cooldown). Releasing the key drains it to 0 — EXCEPT on the firing tick:
+  // the release edge sets `swing` true while `charge` goes false, and resolveSwing
+  // must still see the loaded meter to spend it, so we hold the meter through a swing
+  // tick and let resolveSwing zero it on the connect. Being unable to swing drains it.
+  const canCharge = swingCooldown === 0 && pl.diveFrames === 0 && pl.diveRecovery === 0;
+  const chargeFrames = !canCharge
+    ? 0
+    : input.charge
+      ? Math.min(CHARGE_FULL, pl.chargeFrames + 1)
+      : input.swing
+        ? pl.chargeFrames // release-fire: preserve for resolveSwing to consume
+        : 0;
+  const baseFields = { ...pl, swingCooldown, facing, justHit: false, chargeFrames };
 
   // --- Grounded after a dive: pinned, no move/swing, stamina recovers slowly. ---
   if (pl.diveRecovery > 0) {
@@ -129,8 +167,25 @@ function movePlayer(pl: PlayerState, input: InputFrame, side: Side, shuttle: Shu
   // --- Normal grounded movement. ---
   const speedFactor = pl.stamina > 0 ? 1 : 0.5;
   const speed = PLAYER_SPEED * speedFactor;
-  const x = clampX(pl.pos.x + input.moveX * speed);
-  const y = clampY(pl.pos.y + input.moveY * speed, side);
+  let x = pl.pos.x + input.moveX * speed;
+  let y = pl.pos.y + input.moveY * speed;
+
+  // Magnetic assist: if the shuttle is on my half, incoming, low enough to hit, and
+  // I'm already near its floor point, nudge me a fraction toward it. This is the
+  // "run to the area is enough" forgiveness — it never teleports (small pull), so
+  // good positioning still beats sloppy positioning, but you don't whiff by 5px.
+  const onMyHalf = side === 0 ? shuttle.pos.y > NET_Y : shuttle.pos.y < NET_Y;
+  if (onMyHalf && shuttle.inPlay && shuttle.z <= SWING_REACH_Z) {
+    const gx = shuttle.pos.x - x;
+    const gy = shuttle.pos.y - y;
+    if (Math.hypot(gx, gy) <= SWING_MAGNET_RANGE) {
+      x += gx * SWING_MAGNET_PULL;
+      y += gy * SWING_MAGNET_PULL;
+    }
+  }
+
+  x = clampX(x);
+  y = clampY(y, side);
 
   return {
     ...baseFields,
@@ -170,33 +225,68 @@ function clampY(y: number, side: Side): number {
 function stepShuttle(s: ShuttleState): ShuttleState {
   if (!s.inPlay) return s;
   const vz = s.vz - GRAVITY;
+  // Horizontal air-drag: the shuttle bleeds floor-speed every tick, so it leaves the
+  // racket fast and decelerates into a steep drop — the badminton signature. Gravity
+  // is undamped, so the vertical drop stays crisp while the horizontal run softens.
   return {
     ...s,
     pos: { x: s.pos.x + s.vel.x, y: s.pos.y + s.vel.y },
+    vel: { x: s.vel.x * SHUTTLE_DRAG, y: s.vel.y * SHUTTLE_DRAG },
     z: s.z + vz,
     vz,
   };
 }
 
+/**
+ * Forward-integrate a copy of the shuttle to the floor to find where (and when in
+ * ticks) it will land. Pure look-ahead — it never mutates the live shuttle, only
+ * fills `landing`/`landingEta` so the renderer can draw a shrinking ground marker.
+ * Mirrors stepShuttle exactly (same drag + gravity) so the marker is truthful.
+ */
+function predictLanding(s: ShuttleState): ShuttleState {
+  if (!s.inPlay) return { ...s, landing: null, landingEta: 0 };
+  let x = s.pos.x;
+  let y = s.pos.y;
+  let z = s.z;
+  let vx = s.vel.x;
+  let vy = s.vel.y;
+  let vz = s.vz;
+  let t = 0;
+  const MAX = 240; // 4s cap — a sane bound, no flight lasts this long
+  while (z > 0 && t < MAX) {
+    vz -= GRAVITY;
+    x += vx;
+    y += vy;
+    z += vz;
+    vx *= SHUTTLE_DRAG;
+    vy *= SHUTTLE_DRAG;
+    t++;
+  }
+  return { ...s, landing: { x, y }, landingEta: t };
+}
+
+type SwingResult = { player: PlayerState; shuttle: ShuttleState; hitstop: number };
+
 function resolveSwing(
   pl: PlayerState,
-  swinging: boolean,
-  strokeId: StrokeId,
+  input: InputFrame,
   shuttle: ShuttleState,
   side: Side,
   opponent: PlayerState,
-): { player: PlayerState; shuttle: ShuttleState } {
+): SwingResult {
+  const swinging = input.swing;
+  const strokeId = input.stroke;
   // Grounded after a dive: can't swing at all (scrambling up).
-  if (pl.diveRecovery > 0) return { player: pl, shuttle };
+  if (pl.diveRecovery > 0) return { player: pl, shuttle, hitstop: 0 };
 
   const diving = pl.diveFrames > 0;
   // A dive auto-swings every lunge frame so it connects the instant the shuttle
   // enters the (extended) reach — the lunge IS the save attempt. Outside a dive,
-  // the explicit swing flag + cooldown gate apply as normal.
+  // the explicit swing edge + cooldown gate apply as normal.
   if (!diving && (!swinging || pl.swingCooldown > 0)) {
-    return { player: pl, shuttle };
+    return { player: pl, shuttle, hitstop: 0 };
   }
-  if (!shuttle.inPlay) return { player: pl, shuttle };
+  if (!shuttle.inPlay) return { player: pl, shuttle, hitstop: 0 };
 
   const dx = shuttle.pos.x - pl.pos.x;
   const dy = shuttle.pos.y - pl.pos.y;
@@ -211,9 +301,8 @@ function resolveSwing(
   const effectiveStroke: StrokeId = diving ? 'drive' : strokeId;
 
   if (!reachable) {
-    // Mid-dive and the ball isn't in extended reach yet: keep lunging, no whiff —
-    // the lunge itself is the commitment, it connects on a later frame if it can.
-    if (diving) return { player: pl, shuttle };
+    // Mid-dive and the ball isn't in extended reach yet: keep lunging, no whiff.
+    if (diving) return { player: pl, shuttle, hitstop: 0 };
     // A normal swing that misses still costs cooldown + stamina (commitment).
     const committed: PlayerState = {
       ...pl,
@@ -221,9 +310,23 @@ function resolveSwing(
       stamina: Math.max(0, pl.stamina - SWING_COST),
       facing: side === 0 ? 'left' : 'right',
       lastStroke: strokeId,
+      lastQuality: 'miss',
+      chargeFrames: 0, // a swing (even a whiff) spends the charge
     };
-    return { player: committed, shuttle };
+    return { player: committed, shuttle, hitstop: 0 };
   }
+
+  // ---- Timing window: how close is the shuttle to the ideal contact moment? ----
+  // A dive auto-connects (no timing — it's a desperate save, always "good"). A
+  // normal swing measures |Δticks| to when the shuttle would sit at STRIKE_Z inside
+  // reach, and buckets that into a quality that scales power + placement accuracy.
+  const quality: SwingQuality = diving ? 'good' : swingQuality(shuttle);
+  const accuracy = ACCURACY[quality];
+  // Charge bonus: 0 at no charge → CHARGE_BONUS at full, multiplied ON TOP of the
+  // timing power. A dive can't be charged (it's a reflex). A whiff already spent the
+  // charge above, so only a connect realises the loaded power.
+  const charge01 = diving ? 0 : pl.chargeFrames / CHARGE_FULL;
+  const power = POWER[quality] * (1 + charge01 * CHARGE_BONUS);
 
   const committed: PlayerState = {
     ...pl,
@@ -232,6 +335,8 @@ function resolveSwing(
     stamina: diving ? pl.stamina : Math.max(0, pl.stamina - SWING_COST),
     facing: side === 0 ? 'left' : 'right',
     lastStroke: effectiveStroke,
+    lastQuality: quality,
+    chargeFrames: 0, // spent on the connect
     // Connecting on a dive ends the lunge immediately and starts the floor pin.
     diveFrames: diving ? 0 : pl.diveFrames,
     diveRecovery: diving ? DIVE_RECOVERY_FRAMES : pl.diveRecovery,
@@ -244,19 +349,81 @@ function resolveSwing(
   if (!diving && faultMisfire(stroke, pl, shuttle)) {
     // Misfire: shuttle dribbles down on the hitter's own side -> they lose the rally.
     return {
-      player: { ...committed, justHit: true },
+      player: { ...committed, justHit: true, lastQuality: 'miss' },
       shuttle: { ...shuttle, vel: { x: 0, y: 0 }, vz: -2, lastHitBy: side },
+      hitstop: 0,
     };
   }
 
-  const target = aimTargetForStroke(stroke.aim, side, opponent);
-  const launch = solveArc(shuttle.pos, shuttle.z, target, stroke);
+  const target = aimTargetForStroke(stroke.aim, side, opponent, input.aimX, input.aimY, accuracy);
+  const launch = solveArc(shuttle.pos, shuttle.z, target, stroke, power);
+  const hitstop = diving ? HITSTOP_WEAK : HITSTOP[quality];
 
   return {
     player: { ...committed, justHit: true },
     shuttle: { ...shuttle, vel: { x: launch.vx, y: launch.vy }, vz: launch.vz, lastHitBy: side },
+    hitstop,
   };
 }
+
+/**
+ * Bucket a swing into a timing quality by how far the shuttle is (in ticks) from the
+ * ideal contact moment — the tick it crosses STRIKE_Z on its way down (or, if still
+ * rising / already low, the |Δheight| proxy). A perfect swing rewards the player who
+ * waits for the sweet spot instead of mashing the key the instant the ball is near.
+ */
+function swingQuality(shuttle: ShuttleState): SwingQuality {
+  // Δticks to the strike height. If descending, solve z(t)=STRIKE_Z; otherwise use
+  // the current height gap as a coarse proxy (an early swing on a high ball).
+  let dt: number;
+  if (shuttle.vz <= 0) {
+    // Falling (or flat): ticks until z hits STRIKE_Z under gravity from here.
+    const dz = shuttle.z - STRIKE_Z;
+    // z(t) = z0 + vz t - 0.5 g t^2 = STRIKE_Z → 0.5 g t^2 - vz t - dz... solve.
+    const a = 0.5 * GRAVITY;
+    const b = -shuttle.vz;
+    const c = -dz;
+    const disc = b * b - 4 * a * c;
+    dt = disc >= 0 ? (-b + Math.sqrt(disc)) / (2 * a) : Math.abs(dz) / 4;
+  } else {
+    // Rising: you swung early; gap measured as ticks to apex + a bit.
+    dt = shuttle.vz / GRAVITY + Math.abs(shuttle.z - STRIKE_Z) / 12;
+  }
+  const a = Math.abs(dt);
+  if (a <= TIMING_PERFECT) return 'perfect';
+  if (a <= TIMING_GOOD) return 'good';
+  if (a <= TIMING_WINDOW) return shuttle.vz > 0 || dt > 0 ? 'early' : 'late';
+  // Outside the window but still in reach: a weak, off-timed contact (not a whiff —
+  // you got a racket on it, barely). Treat as the weakest connect.
+  return shuttle.vz > 0 ? 'early' : 'late';
+}
+
+/** Per-quality placement accuracy (0..1): how precisely the aim lands. */
+const ACCURACY: Record<SwingQuality, number> = {
+  perfect: 1.0,
+  good: 0.8,
+  early: 0.45,
+  late: 0.45,
+  miss: 0.2,
+};
+
+/** Per-quality power multiplier on launch speed (a perfect shot flies fastest). */
+const POWER: Record<SwingQuality, number> = {
+  perfect: 1.15,
+  good: 1.0,
+  early: 0.78,
+  late: 0.78,
+  miss: 0.6,
+};
+
+/** Per-quality hit-stop freeze frames (weight on a clean connect). */
+const HITSTOP: Record<SwingQuality, number> = {
+  perfect: HITSTOP_PERFECT,
+  good: HITSTOP_GOOD,
+  early: HITSTOP_WEAK,
+  late: HITSTOP_WEAK,
+  miss: 0,
+};
 
 /** True if the stroke's contact condition fails -> the shot misfires. */
 function faultMisfire(stroke: StrokeProfile, pl: PlayerState, shuttle: ShuttleState): boolean {
@@ -272,12 +439,18 @@ function faultMisfire(stroke: StrokeProfile, pl: PlayerState, shuttle: ShuttleSt
  * We FIX the apex height per stroke (a clear floats high, a smash stays flat),
  * derive the up velocity and time-of-flight from that apex, then split the
  * horizontal displacement across the flight clamped to the stroke's speed band.
+ *
+ * `power` (from swing timing, default 1) scales the HORIZONTAL launch speed: a
+ * perfect-timed shot flies flatter and faster toward the target, a mistimed one
+ * is sluggish. We leave the vertical solve untouched so the arc still clears the
+ * net — power changes pace, not whether the shuttle makes it over.
  */
 function solveArc(
   pos: Vec2,
   z0: number,
   target: Vec2,
   stroke: StrokeProfile,
+  power = 1,
 ): { vx: number; vy: number; vz: number } {
   const dx = target.x - pos.x;
   const dy = target.y - pos.y;
@@ -291,7 +464,10 @@ function solveArc(
   const tFall = Math.sqrt((2 * apex) / GRAVITY);
   const tof = clamp(tRise + tFall, stroke.tof[0], stroke.tof[1]);
 
-  return { vx: dx / tof, vy: dy / tof, vz };
+  // A higher-power swing covers the same ground in less time → faster horizontal
+  // pace. Divide the displacement by an effective flight shortened by `power`.
+  const paced = tof / power;
+  return { vx: dx / paced, vy: dy / paced, vz };
 }
 
 /** Block the shuttle if it crosses the net plane below net height. */
@@ -318,20 +494,28 @@ function launchServe(state: GameState): GameState {
   // receiver a fair, reachable ball (drop shots only happen mid-rally).
   const target = serveTarget(state.server);
   const launch = solveArc(pos, 90, target, STROKES.serve);
-  const shuttle: ShuttleState = {
+  const shuttle: ShuttleState = predictLanding({
     pos,
     z: 90,
     vel: { x: launch.vx, y: launch.vy },
     vz: launch.vz,
     lastHitBy: state.server,
     inPlay: true,
-  };
+    landing: null,
+    landingEta: 0,
+  });
   return { ...state, phase: 'rally', shuttle };
 }
 
-/** Deep-center landing spot in the receiver's half for a serve. */
+/**
+ * Serve landing spot: a fair MID-court push to the receiver's half. Aiming for the
+ * middle (not the deep baseline) keeps the serve comfortably returnable — it descends
+ * into the receiver's strike zone where they wait, instead of a floaty deep ball that
+ * sails over their head and lands behind them. The deep serve was making every return
+ * a miss (the rally-collapse bug).
+ */
 function serveTarget(server: Side): Vec2 {
-  const y = server === 0 ? COURT.depth * 0.28 : COURT.depth * 0.72;
+  const y = server === 0 ? COURT.depth * 0.4 : COURT.depth * 0.6;
   return { x: COURT.width * 0.5, y };
 }
 
@@ -345,6 +529,13 @@ function scorePoint(state: GameState): GameState {
 
   const winner: Side | null = scores[scoringSide] >= POINTS_TO_WIN ? scoringSide : null;
 
+  // Rally momentum for AI rubber-banding: the human is side 0. A human point pushes
+  // momentum positive (AI will tighten up); an AI point pushes it negative (AI eases
+  // off so the score stays close). Clamped so a long run can't run away. The AI reads
+  // this in AIInput to scale its reaction; the sim only maintains the counter.
+  const delta = scoringSide === 0 ? 1 : -1;
+  const momentum = clamp(state.momentum + delta, -MOMENTUM_MAX, MOMENTUM_MAX);
+
   return {
     ...state,
     scores,
@@ -352,6 +543,7 @@ function scorePoint(state: GameState): GameState {
     phaseTimer: 60,
     server: scoringSide,
     winner,
+    momentum,
     shuttle: { ...state.shuttle, inPlay: false },
   };
 }

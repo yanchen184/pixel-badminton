@@ -24,6 +24,8 @@ function rallyWithReachableShuttle(over: Partial<ShuttleState> = {}): GameState 
     vz: 0,
     lastHitBy: 1,
     inPlay: true,
+    landing: null,
+    landingEta: 0,
     ...over,
   };
   return {
@@ -53,13 +55,23 @@ describe('stroke differentiation', () => {
     expect(vzByStroke.get('clear')!).toBeGreaterThan(vzByStroke.get('drive')!);
   });
 
-  it('smash sends the shuttle faster across the floor than a clear', () => {
-    const speed = (id: StrokeId): number => {
+  it('smash flies flatter and reaches the receiver in less time than a clear', () => {
+    // A smash is lethal because of its flat, fast arc — a low apex (small up-velocity)
+    // and a short time-of-flight that gives the receiver less time to react. That is
+    // the real "kill", not raw floor px/tick (a deep clear can cover more ground). We
+    // forward-integrate each launch to the floor and compare descent characteristics.
+    const flightTime = (id: StrokeId): { vz: number; ticks: number } => {
       const next = step(rallyWithReachableShuttle(), swingWith(id), NO_INPUT);
-      const { x, y } = next.shuttle.vel;
-      return Math.hypot(x, y);
+      const s = next.shuttle;
+      // Reuse the sim's own landing prediction (drag + gravity) for an honest ETA.
+      return { vz: s.vz, ticks: s.landingEta };
     };
-    expect(speed('smash')).toBeGreaterThan(speed('clear'));
+    const smash = flightTime('smash');
+    const clear = flightTime('clear');
+    // Flatter: a smash launches with a smaller upward velocity than a floaty clear.
+    expect(smash.vz).toBeLessThan(clear.vz);
+    // Faster to arrive: less hang time → the receiver gets less reaction window.
+    expect(smash.ticks).toBeLessThan(clear.ticks);
   });
 
   it('smash misfires on a low ball (fault gate min-contact-z)', () => {

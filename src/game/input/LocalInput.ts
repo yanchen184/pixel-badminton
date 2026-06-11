@@ -19,6 +19,8 @@ import type { StrokeId } from '@/data/strokes';
 export class LocalInput implements InputSource {
   readonly side: Side;
   private held = new Set<string>();
+  /** Swing-key held state on the PREVIOUS sample, for release-edge detection. */
+  private swingHeldLast = false;
   private onDown = (e: KeyboardEvent) => {
     this.held.add(e.code);
     if (SWING_KEYS.has(e.code) || MOVE_KEYS.has(e.code)) e.preventDefault();
@@ -42,7 +44,14 @@ export class LocalInput implements InputSource {
     const right = this.held.has('KeyD') || this.held.has('ArrowRight') || touch.horiz > DZ;
     const up = this.held.has('KeyW') || this.held.has('ArrowUp') || touch.vert < -DZ;
     const down = this.held.has('KeyS') || this.held.has('ArrowDown') || touch.vert > DZ;
-    const swing = this.held.has('Space') || this.held.has('KeyJ') || touch.swing;
+    // The swing key doubles as the charge key: HOLD to load the meter, RELEASE to
+    // fire. `charge` is the held state (drives the meter in the sim); `swing` is the
+    // release edge (the actual hit, timed against the shuttle at the release tick).
+    // A quick tap = release next frame = a precise, minimally-charged swing.
+    const swingHeld = this.held.has('Space') || this.held.has('KeyJ') || touch.swing;
+    const swing = this.swingHeldLast && !swingHeld; // falling edge = release
+    this.swingHeldLast = swingHeld;
+    const charge = swingHeld;
     // Dive (魚躍救球): K / Shift, or the on-screen dive button.
     const dive =
       this.held.has('KeyK') ||
@@ -64,13 +73,18 @@ export class LocalInput implements InputSource {
     // axis (toward/away from the vertical net) is logic Y. Map the keys to what
     // they LOOK like on screen, not to the raw logic axis names.
     //   ↑/↓ (screen vertical) → moveX   |   ←/→ (screen horizontal) → moveY
-    return {
-      moveX: down && !up ? 1 : up && !down ? -1 : 0,
-      moveY: right && !left ? 1 : left && !right ? -1 : 0,
-      swing,
-      stroke,
-      dive,
-    };
+    const moveX: -1 | 0 | 1 = down && !up ? 1 : up && !down ? -1 : 0;
+    const moveY: -1 | 0 | 1 = right && !left ? 1 : left && !right ? -1 : 0;
+
+    // Placement aim reuses the held direction at swing time. The shot lands where
+    // you're pushing: ←/→ (screen horizontal) picks the court side, ↑/↓ (screen
+    // vertical) picks net-vs-deep. aimX is across-court, aimY is net(-1)→deep(+1).
+    // No direction held → {0,0} = safe auto-placement. The human is on the near
+    // half: pressing toward the net (screen-up, moveX=-1) aims SHALLOW (aimY=-1);
+    // pressing toward your own baseline (screen-down, moveX=+1) aims DEEP (aimY=+1).
+    const aimX: -1 | 0 | 1 = moveY;
+    const aimY: -1 | 0 | 1 = moveX; // moveX -1 (toward net) → shallow; +1 → deep
+    return { moveX, moveY, swing, stroke, dive, aimX, aimY, charge };
   }
 
   dispose(): void {

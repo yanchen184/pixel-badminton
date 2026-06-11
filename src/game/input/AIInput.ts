@@ -45,6 +45,7 @@ export class AIInput implements InputSource {
   private lastTowardSign = 0;
   private target: Vec2;
   private fumbleThisShuttle = false;
+  private wasInPlay = false;
 
   constructor(difficulty: Difficulty, side: Side = 1, seed = 0x2545f491) {
     this.side = side;
@@ -61,6 +62,7 @@ export class AIInput implements InputSource {
     this.reactCountdown = 0;
     this.lastTowardSign = 0;
     this.fumbleThisShuttle = false;
+    this.wasInPlay = false;
     this.target = this.home();
   }
 
@@ -77,15 +79,22 @@ export class AIInput implements InputSource {
     // Incoming = heading toward my half (y velocity points my way).
     const incoming = shuttle.inPlay && (this.side === 0 ? shuttle.vel.y > 0 : shuttle.vel.y < 0);
 
-    // Fresh trajectory? (toward-sign flipped) -> react.
+    // Fresh trajectory -> (re)react. Two triggers, OR'd:
+    //   1. toward-sign flip: the opponent just hit it back our way mid-rally.
+    //   2. inPlay false->true edge: a SERVE just launched (a brand-new shuttle).
+    // The serve edge is essential — without it, a serve whose direction matches the
+    // previous rally's final motion never flips the sign, so a stale `fumbleThisShuttle`
+    // from an earlier shuttle sticks and the receiver fumbles EVERY serve forever
+    // (the deterministic rally-collapse bug).
     const towardSign = Math.sign(shuttle.vel.y);
-    if (towardSign !== 0 && towardSign !== this.lastTowardSign) {
-      this.lastTowardSign = towardSign;
-      if (incoming) {
-        this.reactCountdown = this.p.reactionDelay;
-        this.fumbleThisShuttle = this.rng() < this.p.fumbleRate;
-        this.target = this.predictLanding(state);
-      }
+    const serveLaunched = shuttle.inPlay && !this.wasInPlay;
+    const signFlipped = towardSign !== 0 && towardSign !== this.lastTowardSign;
+    this.wasInPlay = shuttle.inPlay;
+    if (signFlipped) this.lastTowardSign = towardSign;
+    if ((signFlipped || serveLaunched) && incoming) {
+      this.reactCountdown = this.p.reactionDelay;
+      this.fumbleThisShuttle = this.rng() < this.p.fumbleRate;
+      this.target = this.predictLanding(state);
     }
 
     if (this.reactCountdown > 0) {
@@ -150,7 +159,10 @@ export class AIInput implements InputSource {
     const dy = target.y - cur.y;
     const moveX = Math.abs(dx) <= this.p.deadzone ? 0 : dx > 0 ? 1 : -1;
     const moveY = Math.abs(dy) <= this.p.deadzone ? 0 : dy > 0 ? 1 : -1;
-    return { moveX, moveY, swing, stroke, dive };
+    // The AI gives no explicit aim — it relies on the stroke's natural auto-placement
+    // (hit away from the human). aimX/aimY = 0 selects that fallback in the sim. The
+    // AI edge-swings and never charges, so charge stays false.
+    return { moveX, moveY, swing, stroke, dive, aimX: 0, aimY: 0, charge: false };
   }
 
   /** Predict where the shuttle crosses the AI's strike height, with error. */

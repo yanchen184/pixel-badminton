@@ -1,5 +1,21 @@
-import type { CourtProjection } from '@/data/court';
 import { COURT, type Vec2 } from '@/data/gameState';
+
+/**
+ * Screen-trapezoid anchors. Inlined here (was a zod-validated type in the old
+ * art pipeline) so the greybox renderer carries no art-manifest dependency.
+ */
+export type CourtProjection = {
+  /** screen y of the far/top baseline (x=0) */
+  farY: number;
+  /** screen y of the near/bottom baseline (x=width) */
+  nearY: number;
+  /** half screen-x spread at the top (narrow) */
+  farHalf: number;
+  /** half screen-x spread at the bottom (wide) */
+  nearHalf: number;
+  /** horizontal screen centre (the vertical net) */
+  centerX: number;
+};
 
 /**
  * LEFT↔RIGHT trapezoid projection (matches reference/target.jpg): the net stands
