@@ -50,9 +50,20 @@ export type InputFrame = {
    * or too low on stamina.
    */
   dive: boolean;
+  /**
+   * AI-only unforced error on THIS swing. The human faults from real swing timing
+   * (`timingAim`); the AI has no timing, so it injects a SYNTHETIC mistime here to
+   * earn the same out-of-bounds / net faults a human risks. Sign + magnitude mirror a
+   * timing delta (dt): POSITIVE = an "early" over-hit that sails the shuttle LONG (出界);
+   * NEGATIVE = a "late" under-hit that dies in the tape (掛網). 0 = a clean shot (default,
+   * and always 0 for the human, whose faults come from `timingAim` instead). The sim feeds
+   * this through the exact same depth-error + net-dip path as a human mistime, so both
+   * sides fault by one shared rule.
+   */
+  faultBias?: number;
 };
 
-export const NO_INPUT: InputFrame = { moveX: 0, moveY: 0, swing: false, stroke: DEFAULT_STROKE, timingAim: false, aimX: 0, aimY: 0, dive: false };
+export const NO_INPUT: InputFrame = { moveX: 0, moveY: 0, swing: false, stroke: DEFAULT_STROKE, timingAim: false, aimX: 0, aimY: 0, dive: false, faultBias: 0 };
 
 export interface InputSource {
   /** Which side this source controls. */

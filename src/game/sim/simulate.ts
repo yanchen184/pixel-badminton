@@ -364,14 +364,19 @@ function resolveSwing(
   // sails the shuttle LONG — past the baseline = OUT; a LATE swing (dt<0) under-hits and
   // drops it SHORT — into the net = 掛網. Perfect/good timing stays in; only a real
   // mistime risks a fault, so the timing window now governs in/out, not just placement.
-  const aimed = input.timingAim ? applyDepthError(target, dt, side) : target;
+  // The mistime that governs faults: the human supplies it through swing TIMING (dt); the
+  // AI has no timing, so it injects a synthetic `faultBias` instead. Either way it flows
+  // through the SAME depth-error (long → 出界) + net-dip (short → 掛網) below, so both sides
+  // fault by one rule. A clean shot (human good-timing, AI faultBias 0) leaves this at 0.
+  const faultDt = input.timingAim ? dt : (input.faultBias ?? 0);
+  const aimed = faultDt !== 0 ? applyDepthError(target, faultDt, side) : target;
   const launch = solveArc(shuttle.pos, shuttle.z, aimed, stroke, power);
-  // LATE (under-timed) human swing: kill some up-velocity so the arc no longer clears
-  // the tape — the shuttle dies in the net (掛網). solveArc always clears to its target,
-  // so this dip is the ONLY way a too-late swing actually faults short. Early/perfect
-  // and the AI (no timingAim) are untouched.
-  if (input.timingAim && dt < 0) {
-    const dip = NET_DIP_MAX * mistimeSeverity(dt);
+  // LATE (under-timed) swing: kill some up-velocity so the arc no longer clears the tape —
+  // the shuttle dies in the net (掛網). solveArc always clears to its target, so this dip is
+  // the ONLY way a too-late swing faults short. Applies to a human LATE mistime and to an AI
+  // negative faultBias alike; a clean shot (faultDt ≥ 0) is untouched.
+  if (faultDt < 0) {
+    const dip = NET_DIP_MAX * mistimeSeverity(faultDt);
     if (dip > 0) launch.vz *= 1 - dip;
   }
   const hitstop = diving ? HITSTOP_WEAK : HITSTOP[quality];

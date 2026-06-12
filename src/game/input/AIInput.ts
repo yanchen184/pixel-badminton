@@ -9,6 +9,7 @@ import {
   SWING_REACH_Z,
   DIVE_REACH_BONUS,
   DIVE_MIN_STAMINA,
+  TIMING_WINDOW,
 } from '@/data/gameState';
 import { GRAVITY } from '@/game/sim/simulate';
 import { STROKES, distToNet, type StrokeId } from '@/data/strokes';
@@ -23,14 +24,21 @@ export type Difficulty = 'easy' | 'medium' | 'hard';
 type AIParams = {
   reactionDelay: number;
   predictionAccuracy: number; // 0..1
-  fumbleRate: number; // 0..1
+  fumbleRate: number; // 0..1 — chance the AI just whiffs/lets a ball go (no swing)
+  /**
+   * Chance a swing the AI DOES make is an unforced error — it sails out (出界) or dies in
+   * the net (掛網), the same faults a human risks from bad timing. Higher on easy (a
+   * beatable opponent that gifts points), near-zero on hard (a wall). Distinct from
+   * fumbleRate: fumble = no contact; fault = contact, but a bad shot.
+   */
+  faultRate: number; // 0..1
   deadzone: number; // px slop around target before it stops shuffling
 };
 
 const PARAMS: Record<Difficulty, AIParams> = {
-  easy: { reactionDelay: 10, predictionAccuracy: 0.5, fumbleRate: 0.22, deadzone: 28 },
-  medium: { reactionDelay: 5, predictionAccuracy: 0.82, fumbleRate: 0.09, deadzone: 18 },
-  hard: { reactionDelay: 2, predictionAccuracy: 1.0, fumbleRate: 0.02, deadzone: 10 },
+  easy: { reactionDelay: 10, predictionAccuracy: 0.5, fumbleRate: 0.22, faultRate: 0.2, deadzone: 28 },
+  medium: { reactionDelay: 5, predictionAccuracy: 0.82, fumbleRate: 0.09, faultRate: 0.08, deadzone: 18 },
+  hard: { reactionDelay: 2, predictionAccuracy: 1.0, fumbleRate: 0.02, faultRate: 0.02, deadzone: 10 },
 };
 
 /**
@@ -45,6 +53,12 @@ export class AIInput implements InputSource {
   private lastTowardSign = 0;
   private target: Vec2;
   private fumbleThisShuttle = false;
+  /**
+   * Synthetic mistime for THIS shuttle: 0 = clean, >0 = an over-hit that'll sail OUT (出界),
+   * <0 = an under-hit that'll die in the NET (掛網). Rolled once per incoming shuttle (like
+   * fumble) so the AI commits to one fate per ball instead of flickering tick-to-tick.
+   */
+  private faultBiasThisShuttle = 0;
   private wasInPlay = false;
 
   constructor(difficulty: Difficulty, side: Side = 1, seed = 0x2545f491) {
@@ -62,6 +76,7 @@ export class AIInput implements InputSource {
     this.reactCountdown = 0;
     this.lastTowardSign = 0;
     this.fumbleThisShuttle = false;
+    this.faultBiasThisShuttle = 0;
     this.wasInPlay = false;
     this.target = this.home();
   }
@@ -94,6 +109,17 @@ export class AIInput implements InputSource {
     if ((signFlipped || serveLaunched) && incoming) {
       this.reactCountdown = this.p.reactionDelay;
       this.fumbleThisShuttle = this.rng() < this.p.fumbleRate;
+      // Unforced error roll: a swing the AI DOES make can be a fault. A fumble already
+      // means no contact, so only roll a fault when not fumbling. Sign picks the fate
+      // 50/50: a positive bias over-hits LONG (出界), negative under-hits into the NET (掛網).
+      // Magnitude sits past TIMING_WINDOW so the shared depth-error/net-dip ramps to a real
+      // fault (severity → 1), with a little jitter so the out shots don't all land identically.
+      if (!this.fumbleThisShuttle && this.rng() < this.p.faultRate) {
+        const mag = TIMING_WINDOW + 3 + this.rng() * 4;
+        this.faultBiasThisShuttle = this.rng() < 0.5 ? mag : -mag;
+      } else {
+        this.faultBiasThisShuttle = 0;
+      }
       this.target = this.predictLanding(state);
     }
 
@@ -129,7 +155,9 @@ export class AIInput implements InputSource {
       distToShuttle < diveReach &&
       shuttle.z <= SWING_REACH_Z + DIVE_REACH_BONUS;
 
-    return this.moveToward(me.pos, this.target, swing, stroke, wantDive);
+    // Only carry the fault bias onto a real swing (a dive or a fumble shouldn't leak it).
+    const faultBias = swing ? this.faultBiasThisShuttle : 0;
+    return this.moveToward(me.pos, this.target, swing, stroke, wantDive, faultBias);
   }
 
   /**
@@ -154,6 +182,7 @@ export class AIInput implements InputSource {
     swing: boolean,
     stroke: StrokeId = 'clear',
     dive = false,
+    faultBias = 0,
   ): InputFrame {
     const dx = target.x - cur.x;
     const dy = target.y - cur.y;
@@ -162,8 +191,9 @@ export class AIInput implements InputSource {
     // The AI gives no explicit aim — it relies on the stroke's natural auto-placement
     // (hit away from the human). aimX/aimY = 0 selects that fallback in the sim. It uses
     // explicit (named) strokes and explicit aim, so timingAim is false (no timing-based
-    // left/right — that's the human's mechanic).
-    return { moveX, moveY, swing, stroke, timingAim: false, dive, aimX: 0, aimY: 0 };
+    // left/right — that's the human's mechanic). `faultBias` injects an unforced error on
+    // this swing (out/net), which the sim runs through the same fault path as a human mistime.
+    return { moveX, moveY, swing, stroke, timingAim: false, dive, aimX: 0, aimY: 0, faultBias };
   }
 
   /** Predict where the shuttle crosses the AI's strike height, with error. */
