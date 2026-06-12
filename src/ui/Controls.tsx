@@ -12,6 +12,11 @@ import type { StrokeId } from '@/data/strokes';
  * Pure presentational + pointer wiring; reads no game state.
  */
 export function Controls() {
+  // Touch-only: on a desktop (keyboard) the on-screen joystick/pad is just clutter
+  // overlapping the court. matchMedia(coarse) is the standard touch test. SSR-safe.
+  const isTouch =
+    typeof window !== 'undefined' && (window.matchMedia?.('(pointer: coarse)').matches ?? false);
+  if (!isTouch) return null;
   return (
     <>
       <Joystick />
@@ -176,8 +181,8 @@ export function disposeControls() {
 const styles: Record<string, React.CSSProperties> = {
   stickBase: {
     position: 'absolute',
-    left: 36,
-    bottom: 40,
+    left: 'calc(36px + env(safe-area-inset-left))',
+    bottom: 'calc(40px + env(safe-area-inset-bottom))',
     width: STICK_R * 2,
     height: STICK_R * 2,
     borderRadius: '50%',
@@ -203,8 +208,8 @@ const styles: Record<string, React.CSSProperties> = {
   notch: { position: 'absolute', color: 'rgba(220,228,245,0.55)', fontSize: 12, pointerEvents: 'none' },
   strokePad: {
     position: 'absolute',
-    right: 32,
-    bottom: 36,
+    right: 'calc(32px + env(safe-area-inset-right))',
+    bottom: 'calc(36px + env(safe-area-inset-bottom))',
     width: 132,
     height: 132,
     display: 'grid',
@@ -232,8 +237,8 @@ const styles: Record<string, React.CSSProperties> = {
   strokeSub: { fontSize: 10, fontWeight: 700, opacity: 0.7 },
   diveBtn: {
     position: 'absolute',
-    right: 180,
-    bottom: 70,
+    right: 'calc(180px + env(safe-area-inset-right))',
+    bottom: 'calc(70px + env(safe-area-inset-bottom))',
     width: 62,
     height: 62,
     borderRadius: '50%',

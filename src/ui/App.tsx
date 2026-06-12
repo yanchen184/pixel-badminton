@@ -2,12 +2,19 @@ import { useState } from 'react';
 import type { Difficulty } from '@/game/input/AIInput';
 import type { MatchConfig } from './GameView';
 import { GameView } from './GameView';
+import { useIsPortraitPhone } from './useOrientation';
 
 type Screen = 'menu' | 'howto' | 'difficulty' | 'match';
 
 export function App() {
   const [screen, setScreen] = useState<Screen>('menu');
   const [difficulty, setDifficulty] = useState<Difficulty>('medium');
+  const portraitPhone = useIsPortraitPhone();
+
+  // The court is a fixed 16:9 landscape view — on an upright phone it would shrink
+  // to a sliver, so gate the WHOLE app behind a rotate prompt instead of letting any
+  // screen render sideways. Desktop / landscape phones fall straight through.
+  if (portraitPhone) return <RotatePrompt />;
 
   const startMatch = (d: Difficulty) => {
     setDifficulty(d);
@@ -52,6 +59,35 @@ export function App() {
   const config: MatchConfig = { difficulty };
   return <GameView config={config} onExit={() => setScreen('menu')} />;
 }
+
+/**
+ * Full-screen "rotate your phone" gate shown when a touch device is held upright.
+ * The 16:9 court is unplayable in portrait, so we block rather than letterbox it.
+ * Re-renders away automatically the moment useIsPortraitPhone flips to landscape.
+ */
+function RotatePrompt() {
+  return (
+    <div style={rotateWrap}>
+      <div style={{ fontSize: 64, animation: 'pbSpin 2.4s ease-in-out infinite' }}>📱</div>
+      <h1 style={{ fontSize: 24, margin: 0 }}>請將手機橫放</h1>
+      <p style={{ color: '#aaa', margin: 0, fontSize: 15, textAlign: 'center' }}>
+        像素羽球是橫向球場 🏸<br />轉成橫向以獲得最佳體驗
+      </p>
+      <style>{'@keyframes pbSpin{0%,40%{transform:rotate(0)}60%,100%{transform:rotate(90deg)}}'}</style>
+    </div>
+  );
+}
+
+const rotateWrap: React.CSSProperties = {
+  height: '100%',
+  display: 'flex',
+  flexDirection: 'column',
+  alignItems: 'center',
+  justifyContent: 'center',
+  gap: 18,
+  padding: 24,
+  boxSizing: 'border-box',
+};
 
 function Center({ children }: { children: React.ReactNode }) {
   return (
