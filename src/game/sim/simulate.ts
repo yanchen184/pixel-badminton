@@ -22,6 +22,7 @@ import {
   STRIKE_Z,
   SHUTTLE_DRAG,
   SHUTTLE_PACE,
+  APEX_CEIL,
   HITSTOP_PERFECT,
   HITSTOP_GOOD,
   HITSTOP_WEAK,
@@ -547,24 +548,33 @@ function solveArc(
 
   // We solve the whole arc against ONE flight time `tof`, so the horizontal landing
   // and the vertical drop-to-floor stay consistent (change tof and BOTH adapt — no
-  // landing-short bug). SHUTTLE_PACE stretches that flight time uniformly: the same
-  // shot now takes PACE× longer, so it's calmer and more readable without distorting
-  // where it lands or each stroke's relative speed. `power` (swing timing) shortens
-  // the flight — a perfect-timed shot flies flatter and faster.
+  // landing-short bug). The global SHUTTLE_PACE sets a base calm/readable speed; each
+  // stroke's own `pace` then OVERRIDES it (smash <1 rockets, drop >1 floats) so the
+  // four shots have distinct signature speeds. `power` (swing timing) shortens the
+  // flight further — a perfect-timed shot flies flatter and faster.
   const apex = Math.max(stroke.apex, z0 + 12);
   const baseVz = Math.sqrt(2 * GRAVITY * (apex - z0));
   const tRise = baseVz / GRAVITY;
   const tFall = Math.sqrt((2 * apex) / GRAVITY);
   const tofRaw = clamp(tRise + tFall, stroke.tof[0], stroke.tof[1]);
-  const tof = (tofRaw * SHUTTLE_PACE) / power;
+  let tof = (tofRaw * SHUTTLE_PACE * stroke.pace) / power;
 
   // Given the (paced) flight time, derive the up-velocity that returns the shuttle to
   // the floor exactly when it reaches `target` horizontally: solve z(tof)=0 for vz,
   // i.e. 0 = z0 + vz·tof − 0.5·g·tof² → vz = (0.5·g·tof² − z0) / tof. This keeps the
-  // arc self-consistent under any pace (it always lands on the floor at the target),
-  // so apex floats up a little when the flight is stretched — exactly the readable,
-  // floatier badminton arc we want.
-  const vz = (0.5 * GRAVITY * tof * tof - z0) / tof;
+  // arc self-consistent (it always lands on the floor at the target).
+  let vz = (0.5 * GRAVITY * tof * tof - z0) / tof;
+
+  // CAP the arc height. A long paced flight makes vz (and so apex = z0 + vz²/2g) balloon
+  // — a floaty clear/drop could otherwise rocket off the top of the screen. If the peak
+  // exceeds APEX_CEIL, clamp vz to that ceiling and SHORTEN tof to the flight that still
+  // lands on the floor at the target with this gentler vz (solve 0 = z0 + vz·t − ½g·t²).
+  // Keeps every shot on-screen and readable without distorting where it lands.
+  const apexPeak = z0 + (vz * vz) / (2 * GRAVITY);
+  if (vz > 0 && apexPeak > APEX_CEIL) {
+    vz = Math.sqrt(2 * GRAVITY * (APEX_CEIL - z0));
+    tof = (vz + Math.sqrt(vz * vz + 2 * GRAVITY * z0)) / GRAVITY; // larger root of the fall
+  }
   return { vx: dx / tof, vy: dy / tof, vz };
 }
 

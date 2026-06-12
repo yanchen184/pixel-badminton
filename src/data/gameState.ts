@@ -108,7 +108,7 @@ export type GameState = {
 
 // ---- Logic-space constants (deterministic) ----
 /** Top-down court: width across, depth far→near. */
-export const COURT = { width: 1000, depth: 600 } as const;
+export const COURT = { width: 850, depth: 500 } as const;
 export const NET_Y = COURT.depth / 2; // 300 — net runs across here
 export const NET_HEIGHT = 70; // shuttle must clear this height at the net
 export const FLOOR_Z = 0;
@@ -172,6 +172,15 @@ export const SHUTTLE_DRAG = 0.988;
  * playtest: the original pace was unplayably fast for a human (research/real-feel).
  */
 export const SHUTTLE_PACE = 1.9;
+
+/**
+ * Hard ceiling on a shot's arc apex (z). A long paced flight can otherwise make the
+ * solved up-velocity balloon, sending a floaty clear/drop off the top of the screen.
+ * solveArc caps vz to this peak (and shortens the flight to match) so every shot stays
+ * on-screen and readable, without moving where it lands. ~2.7× the net height reads as
+ * a satisfyingly high lob while still framing in view.
+ */
+export const APEX_CEIL = 190;
 
 // ---- Hit-stop tiers (research #2) ----
 export const HITSTOP_PERFECT = 6; // freeze frames on a perfect connect

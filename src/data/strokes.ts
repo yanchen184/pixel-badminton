@@ -26,6 +26,12 @@ export interface StrokeProfile {
   readonly apex: number;
   /** Time-of-flight clamp [min,max] ticks. Smaller = faster shuttle. */
   readonly tof: readonly [number, number];
+  /**
+   * Per-stroke pace multiplier on flight time — OVERRIDES the global SHUTTLE_PACE so
+   * each shot has its own signature speed (a smash rockets, a drop floats). <1 = faster
+   * than the global readable pace, >1 = slower/floatier. solveArc reads this.
+   */
+  readonly pace: number;
   /** Where the shuttle is aimed in the opponent's half. */
   readonly aim: AimKind;
   /**
@@ -52,8 +58,11 @@ export const STROKES: Record<StrokeId, StrokeProfile> = {
   clear: {
     id: 'clear',
     label: '高遠球',
-    apex: NET_HEIGHT + 50, // 120 — matches legacy ARC_APEX
-    tof: [20, 60],
+    // Floats HIGH and slow, deep to the baseline — the safe reset. Highest apex of all
+    // four so its silhouette is unmistakably a tall lob next to the flat smash/drive.
+    apex: NET_HEIGHT + 70, // 140 — tallest, floatiest arc
+    tof: [24, 44],
+    pace: 1.0, // global readable pace — the calm baseline the others deviate from
     aim: 'deep',
     fault: null,
     frames: 4,
@@ -61,15 +70,13 @@ export const STROKES: Record<StrokeId, StrokeProfile> = {
   smash: {
     id: 'smash',
     label: '殺球',
-    apex: NET_HEIGHT + 20, // 90 — flat, just clears the tape
-    // Widened from [16,24] → [28,40]: still much faster than a clear, but now the
-    // receiver gets ~0.5s instead of ~0.27s — fast enough to feel like a kill, slow
-    // enough to read + react to. (Research #5: a too-fast shuttle reads as random.)
-    tof: [28, 40],
-    // A smash drives DOWN at the opponent's body, not into the open frontcourt — it's
-    // a power kill aimed to handcuff the receiver, so bodyline both reads true and
-    // keeps the shot deep enough to stay fast across the floor.
-    aim: 'bodyline',
+    // The KILL: lowest, flattest arc + fastest pace. It barely clears the tape then
+    // drives DOWN at the opponent's body. Distinct from everything else by being both
+    // the flattest (apex 75) AND the fastest (pace 0.6) — you SEE and FEEL the speed.
+    apex: NET_HEIGHT + 5, // 75 — almost flat, skims the tape
+    tof: [16, 24], // short flight…
+    pace: 0.6, // …and accelerated well past global pace → a true rocket
+    aim: 'bodyline', // handcuffs the receiver at their body
     // Can only smash a ball that's still high; a low ball forces a clear instead.
     fault: { kind: 'min-contact-z', z: 70 },
     frames: 5,
@@ -77,8 +84,12 @@ export const STROKES: Record<StrokeId, StrokeProfile> = {
   drop: {
     id: 'drop',
     label: '切球',
-    apex: NET_HEIGHT + 40, // 110 — lobs just over then dies
-    tof: [40, 70], // slow, floaty descent near the net
+    // The FEATHER: floats just over the tape then dies in the forecourt. Slowest pace of
+    // all so it hangs and drops short — the opposite tempo to a smash, forcing the
+    // receiver to sprint forward. Apex high-ish but pace makes it crawl.
+    apex: NET_HEIGHT + 45, // 115 — lobs up then tumbles down at the net
+    tof: [40, 56], // long, lazy descent (clamped so the arc doesn't balloon)
+    pace: 1.15, // slowest of the four → floaty soft touch, but not a moon-shot
     aim: 'net',
     // Needs to be played from near the net; from deep court it tumbles into the tape.
     fault: { kind: 'max-net-dist', dist: 200 },
@@ -87,9 +98,13 @@ export const STROKES: Record<StrokeId, StrokeProfile> = {
   drive: {
     id: 'drive',
     label: '平抽',
-    apex: NET_HEIGHT + 30, // 100 — flat & quick
-    tof: [22, 34],
-    aim: 'bodyline',
+    // The FLAT DRIVE: low and quick like a smash, but aimed FLAT to the deep corners
+    // (not down at the body) — a fast attacking rally ball. Faster than a clear, flatter
+    // arc, but cornered instead of body-line, so it reads different from the smash.
+    apex: NET_HEIGHT + 18, // 88 — low, flat
+    tof: [18, 28],
+    pace: 0.78, // quick, just shy of smash speed
+    aim: 'deep', // flat to the back corners, not the body
     fault: null,
     frames: 4,
   },
@@ -100,6 +115,7 @@ export const STROKES: Record<StrokeId, StrokeProfile> = {
     // returnable push, NOT a floaty deep ball that sails over the receiver's head.
     apex: NET_HEIGHT + 25, // 95
     tof: [24, 40],
+    pace: 1.0,
     aim: 'deep',
     fault: null,
     frames: 6,

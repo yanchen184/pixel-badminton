@@ -42,17 +42,21 @@ function swingWith(stroke: StrokeId): InputFrame {
 }
 
 describe('stroke differentiation', () => {
-  it('each stroke launches the shuttle with a distinct vertical velocity (apex)', () => {
-    const vzByStroke = new Map<StrokeId, number>();
+  it('each stroke launches with a distinct SPEED — the smash is fastest, the drop slowest', () => {
+    // Speed (horizontal launch px/tick) is now the headline difference between strokes:
+    // a smash rockets, a drop barely creeps. (Apex is capped by APEX_CEIL so it's no
+    // longer the distinguishing axis — pace + speed + landing are.)
+    const spd = new Map<StrokeId, number>();
     for (const id of ['clear', 'smash', 'drop', 'drive'] as StrokeId[]) {
-      const s = rallyWithReachableShuttle();
-      const next = step(s, swingWith(id), NO_INPUT);
-      vzByStroke.set(id, next.shuttle.vz);
+      const next = step(rallyWithReachableShuttle(), swingWith(id), NO_INPUT);
       expect(next.shuttle.lastHitBy).toBe(0); // P1 connected
+      spd.set(id, Math.hypot(next.shuttle.vel.x, next.shuttle.vel.y));
     }
-    // Clear floats highest (largest up-velocity); smash is the flattest of the lot.
-    expect(vzByStroke.get('clear')!).toBeGreaterThan(vzByStroke.get('smash')!);
-    expect(vzByStroke.get('clear')!).toBeGreaterThan(vzByStroke.get('drive')!);
+    // Smash is the fastest of the four; the drop is the slowest — opposite tempos.
+    expect(spd.get('smash')!).toBeGreaterThan(spd.get('drive')!);
+    expect(spd.get('smash')!).toBeGreaterThan(spd.get('clear')!);
+    expect(spd.get('drop')!).toBeLessThan(spd.get('clear')!);
+    expect(spd.get('drop')!).toBeLessThan(spd.get('drive')!);
   });
 
   it('smash flies flatter and reaches the receiver in less time than a clear', () => {
